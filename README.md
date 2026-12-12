@@ -6,6 +6,13 @@ A fast, native full-screen Home Assistant wall panel kiosk for Linux, built with
 `hapanel` renders directly to DRM/KMS + `libinput` with **no browser and no compositor** — keeping
 memory and CPU use low on recycled phones, tablets, and single-board computers.
 
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Home view: weather, clocks, lights, sensor graph, and energy distribution" width="205">
+  <img src="docs/screenshots/media.png" alt="Media player with album art, calendar grid, and to-do list" width="205">
+  <img src="docs/screenshots/weather.png" alt="Weather detail sheet with 24-hour curve and 7-day forecast" width="205">
+  <img src="docs/screenshots/sheet-light.png" alt="Light detail sheet with brightness slider, colour swatches, and 24-hour history" width="205">
+</p>
+
 ## Features
 
 - **Native Home Assistant WebSocket client**: connects over `wss://` or `ws://`, subscribes only to
