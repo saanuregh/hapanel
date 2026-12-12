@@ -1,0 +1,16 @@
+{
+  "views": [
+    {
+      "cards": [
+        {"type": "tile", "entity": "sensor.a", "tap_action": {"action": "toggle"}},
+        {"type": "tile", "entity": "light.b", "tap_action": {"action": "perform-action", "perform_action": "scene.turn_on", "target": {"entity_id": "scene.movie"}, "data": {"transition": 2}}},
+        {"type": "button", "entity": "script.c", "tap_action": {"action": "call-service", "service": "script.turn_on", "service_data": {"entity_id": "script.c"}}},
+        {"type": "tile", "entity": "light.d", "tap_action": {"action": "none"}},
+        {"type": "tile", "entity": "light.e", "tap_action": {"action": "more-info"}},
+        {"type": "tile", "entity": "light.f", "tap_action": {"action": "perform-action", "perform_action": "nodot"}},
+        {"type": "tile", "entity": "light.g", "tap_action": {"action": "perform-action", "perform_action": "light.toggle"}},
+        {"type": "tile", "entity": "light.h", "tap_action": {"action": "navigate", "navigation_path": "/lovelace/1"}}
+      ]
+    }
+  ]
+}

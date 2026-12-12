@@ -1,0 +1,244 @@
+import { Theme, Icon } from "theme.slint";
+import { Actions } from "actions.slint";
+import {
+    CardData,
+    CardKind,
+    RowData,
+    SectionData,
+    SegmentData,
+} from "data.slint";
+import { TileView, Pressable } from "tile.slint";
+import { WeatherCard } from "weather.slint";
+import { ClockCard } from "clock.slint";
+import { GroupCard } from "group.slint";
+import { MediaCard } from "media.slint";
+import { CalendarCard } from "calendar.slint";
+import { TodoCard } from "todo.slint";
+
+// HA's distribution card: one bar split by each entity's share, and a legend.
+component DistributionCard inherits Rectangle {
+    in property <[SegmentData]> segments;
+    callback segment-held(entity: string);
+    property <float> reveal: 0;
+    init => {
+        self.reveal = 1;
+    }
+    animate reveal {
+        duration: 900ms;
+        easing: ease-out-quart;
+    }
+
+    border-radius: Theme.radius;
+    background: Theme.card;
+    height: layout.preferred-height;
+    cache-rendering-hint: true;
+
+    layout := VerticalLayout {
+        padding: 14px;
+        padding-bottom: 10px;
+        spacing: 12px;
+
+        bar := Rectangle {
+            height: 12px;
+            border-radius: 6px;
+            clip: true;
+            background: Theme.well;
+            property <length> usable: (self.width - (root.segments.length - 1) * 3px) * root.reveal;
+            for segment[i] in root.segments: Rectangle {
+                x: bar.usable * segment.start + i * 3px;
+                width: bar.usable * segment.fraction;
+                animate x, width {
+                    duration: 600ms;
+                    easing: ease-out-quart;
+                }
+                background: @linear-gradient(90deg, segment.color.with-alpha(0.8) 0%, segment.color 100%);
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            for segment in root.segments: Pressable {
+                horizontal-stretch: 1;
+                label: segment.name;
+                border-radius: 10px;
+                tapped => {
+                    root.segment-held(segment.entity);
+                }
+                held => {
+                    root.segment-held(segment.entity);
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+
+                    HorizontalLayout {
+                        spacing: 5px;
+
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 3px;
+                            background: segment.color;
+                        }
+
+                        Text {
+                            text: segment.name;
+                            font-size: Theme.text-label;
+                            color: Theme.muted;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+
+                        Text {
+                            text: segment.value;
+                            font-size: Theme.text-value;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+
+                        Text {
+                            text: segment.share;
+                            font-size: Theme.text-caption;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One card of a row, by kind. Tiles have panel-tuned heights; the row stretches the shorter cards.
+component CellView inherits VerticalLayout {
+    in property <CardData> card;
+    in property <int> page;
+    in property <int> section-index;
+
+    if root.card.kind == CardKind.tile: TileView {
+        data: root.card.tile;
+        min-height: root.card.tile.graph-line != "" ? 100px : root.card.tile.vertical ? 90px : 78px;
+        tapped => {
+            Actions.tap(root.page, root.section-index, root.card.card);
+        }
+        held => {
+            Actions.hold(root.page, root.section-index, root.card.card);
+        }
+    }
+    if root.card.kind == CardKind.weather: WeatherCard {
+        data: root.card.weather;
+        tapped => {
+            Actions.hold(root.page, root.section-index, root.card.card);
+        }
+        held => {
+            Actions.hold(root.page, root.section-index, root.card.card);
+        }
+    }
+    if root.card.kind == CardKind.distribution: DistributionCard {
+        segments: root.card.segments;
+        segment-held(entity) => {
+            Actions.hold-entity(entity);
+        }
+    }
+    if root.card.kind == CardKind.clock: ClockCard {
+        data: root.card.clock;
+    }
+    if root.card.kind == CardKind.group: GroupCard {
+        data: root.card.group;
+        tapped(index) => {
+            Actions.tap(root.page, root.section-index, index);
+        }
+        held(index) => {
+            Actions.hold(root.page, root.section-index, index);
+        }
+    }
+    if root.card.kind == CardKind.media: MediaCard {
+        data: root.card.media;
+        action(name, value) => {
+            Actions.act(root.page, root.section-index, root.card.card, name, value);
+        }
+    }
+    if root.card.kind == CardKind.calendar: CalendarCard {
+        data: root.card.calendar;
+        action(name, value) => {
+            Actions.act(root.page, root.section-index, root.card.card, name, value);
+        }
+    }
+    if root.card.kind == CardKind.todo: TodoCard {
+        data: root.card.todo;
+        action(name, value) => {
+            Actions.act(root.page, root.section-index, root.card.card, name, value);
+        }
+    }
+}
+
+// One row of HA's 12-column grid: each card as wide as its columns, left-aligned, the row as tall as
+// its tallest card, and the glow of lit tiles spilling behind them.
+component RowView inherits Rectangle {
+    in property <RowData> data;
+    in property <int> page;
+    in property <int> section-index;
+    property <length> unit: (self.width - 11 * Theme.gap) / 12;
+    height: cells.preferred-height;
+
+    // Placed explicitly, so the cells' fixed widths do not size the row in turn.
+    cells := HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        spacing: Theme.gap;
+        alignment: start;
+        for cell in root.data.cells: CellView {
+            width: max(0px, cell.span * root.unit + (cell.span - 1) * Theme.gap);
+            card: cell;
+            page: root.page;
+            section-index: root.section-index;
+        }
+    }
+}
+
+export component SectionView inherits VerticalLayout {
+    in property <SectionData> section;
+    // Where the section is, for Actions.
+    in property <int> page;
+    in property <int> section-index;
+    spacing: Theme.gap;
+
+    if root.section.title != "": HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: root.section.large ? 6px : 4px;
+        height: root.section.large ? 34px : 26px;
+
+        Text {
+            text: root.section.large ? root.section.title : root.section.title.to-uppercase();
+            font-size: root.section.large ? Theme.text-heading : Theme.text-caption;
+            font-weight: root.section.large ? 700 : 600;
+            letter-spacing: root.section.large ? -0.3px : 0.8px;
+            color: root.section.large ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: root.section.subtitle;
+            font-size: root.section.large ? Theme.text-body : Theme.text-caption;
+            font-weight: root.section.large ? 600 : 500;
+            color: root.section.large ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+
+    for row in root.section.rows: RowView {
+        data: row;
+        page: root.page;
+        section-index: root.section-index;
+    }
+}

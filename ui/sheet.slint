@@ -1,0 +1,280 @@
+import { Theme, Motion, Icon } from "theme.slint";
+import { Actions } from "actions.slint";
+import { SheetData, SheetKind } from "data.slint";
+import { Pressable } from "tile.slint";
+import { HourCurve, Sky } from "weather.slint";
+import {
+    LevelSlider,
+    PowerButton,
+    Caption,
+    HistoryGraph,
+    Details,
+    HourStrip,
+    DayRow,
+} from "sheet_parts.slint";
+
+// The detail sheet: slides up over the page, closes on the scrim, the handle, or a swipe down.
+export component Sheet inherits Rectangle {
+    in property <SheetData> data;
+    in-out property <bool> open;
+
+    function close() {
+        root.open = false;
+        Actions.close-sheet();
+    }
+
+    // The scrim.
+    Rectangle {
+        background: Theme.scrim;
+        opacity: root.open ? 0.6 : 0;
+        animate opacity { duration: 260ms; }
+        if root.open: TouchArea {
+            clicked => {
+                root.close();
+            }
+        }
+    }
+
+    panel := Rectangle {
+        property <length> panel-height: min(root.height - 70px, body.preferred-height + 38px);
+        y: root.open ? root.height - self.height + 24px : root.height + 20px;
+        animate y {
+            duration: 340ms;
+            easing: cubic-bezier(0.2, 0.9, 0.25, 1.0);
+        }
+        height: self.panel-height;
+        border-radius: 28px;
+        background: Theme.sheet;
+        border-width: 1px;
+        border-color: Theme.line;
+        // No rounded clip or shadow: on the GPU renderer each is a screen-sized texture, rebuilt
+        // while the sheet slides or scrolls and kept per sheet height. The scroller starts below
+        // the rounded corners instead.
+
+        TouchArea { }
+
+        swipe := SwipeGestureHandler {
+            handle-swipe-down: root.data.kind != SheetKind.weather || scroller.content-y >= 0;
+            swiped => {
+                if self.current-position.y > self.pressed-position.y + 60px {
+                    root.close();
+                }
+            }
+
+            // Only the weather sheet scrolls; the others fit, and their sliders need the drag.
+            scroller := Flickable {
+                y: 14px;
+                height: parent.height - 14px;
+                interactive: root.data.kind == SheetKind.weather;
+            // Only ever scrolls down: a row wider than the sheet must not widen the whole sheet.
+            content-width: self.width;
+                content-height: body.preferred-height;
+
+                body := VerticalLayout {
+                    width: scroller.width;
+                    alignment: start;
+                    padding: 18px;
+                    padding-top: 0;
+                    padding-bottom: 36px;
+                    spacing: 16px;
+
+                    Rectangle {
+                        height: 5px;
+
+                        Rectangle {
+                            width: 40px;
+                            border-radius: 2.5px;
+                            background: Theme.handle;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        Rectangle {
+                            width: 46px;
+                            height: 46px;
+                            border-radius: 23px;
+                            background: root.data.on ? root.data.accent.with-alpha(0.22) : Theme.well;
+
+                            Icon {
+                                glyph: root.data.icon;
+                                font-size: 24px;
+                                color: root.data.on ? root.data.accent : Theme.muted;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: root.data.name;
+                                font-size: Theme.text-value;
+                                font-weight: 600;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.data.since;
+                                font-size: Theme.text-label;
+                                color: Theme.muted;
+                            }
+                        }
+
+                        Pressable {
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 18px;
+                            background: Theme.border;
+                            label: "Close";
+                            tapped => {
+                                root.close();
+                            }
+
+                            Icon {
+                                glyph: "\u{F0156}";
+                                font-size: 20px;
+                                color: Theme.muted;
+                            }
+                        }
+                    }
+
+                    // The big value, for everything but weather.
+                if root.data.kind != SheetKind.weather: HorizontalLayout {
+                        alignment: start;
+
+                        Text {
+                            text: root.data.value;
+                            font-size: Theme.text-display;
+                            font-weight: 600;
+                            letter-spacing: -1.5px;
+                            color: root.data.available ? Theme.text : Theme.faint;
+                        }
+
+                        Text {
+                            text: root.data.unit;
+                            font-size: Theme.text-value;
+                            font-weight: 500;
+                            color: Theme.muted;
+                            vertical-alignment: top;
+                            height: 46px;
+                        }
+                    }
+
+                    if root.data.kind == SheetKind.light || root.data.kind == SheetKind.fan: LevelSlider {
+                        value: root.data.on ? root.data.level : 0;
+                        steps: root.data.level-steps;
+                        accent: root.data.accent;
+                        label: root.data.level-label;
+                        glyph: root.data.kind == SheetKind.light ? "\u{F00DF}" : "\u{F0210}";
+                        changed(level) => {
+                            Actions.set-level(level);
+                        }
+                    }
+
+                    // Even rows of at most nine: a light with color temperature as well has more than nine.
+                if root.data.swatches.length > 0: Rectangle {
+                        property <int> rows: ceil(root.data.swatches.length / 9);
+                        property <int> columns: ceil(root.data.swatches.length / self.rows);
+                        property <length> cell: self.width / self.columns;
+                        height: self.rows * 34px + (self.rows - 1) * 12px;
+                        for color[i] in root.data.swatches: Pressable {
+                            x: mod(i, parent.columns) * parent.cell + (parent.cell - self.width) / 2;
+                            y: floor(i / parent.columns) * 46px;
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: color;
+                            label: "Color " + (i + 1);
+                            border-width: i == root.data.swatch ? 3px : 0;
+                            border-color: Theme.bright;
+                            drop-shadow-color: color.with-alpha(0.5);
+                            drop-shadow-blur: i == root.data.swatch ? 14px : 0;
+                            tapped => {
+                                Actions.pick-swatch(i);
+                            }
+                        }
+                    }
+
+                    if root.data.presets.length > 0: HorizontalLayout {
+                        spacing: 8px;
+                        for name[i] in root.data.presets: Pressable {
+                            horizontal-stretch: 1;
+                            height: 40px;
+                            border-radius: 20px;
+                            label: name;
+                            background: i == root.data.preset ? root.data.accent.with-alpha(0.25) : Theme.well;
+                            border-width: 1px;
+                            border-color: i == root.data.preset ? root.data.accent.with-alpha(0.6) : transparent;
+                            animate background { duration: 250ms; }
+                            tapped => {
+                                Actions.pick-preset(i);
+                            }
+
+                            Text {
+                                text: name;
+                                font-size: Theme.text-body;
+                                font-weight: 600;
+                                color: i == root.data.preset ? root.data.accent.mix(Theme.bright, 0.4) : Theme.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.data.can-toggle: HorizontalLayout {
+                        alignment: center;
+
+                        PowerButton {
+                            on: root.data.on;
+                            accent: root.data.accent;
+                            tapped => {
+                                Actions.toggle-sheet();
+                            }
+                        }
+                    }
+
+                    if root.data.kind != SheetKind.weather: HistoryGraph {
+                        data: root.data;
+                    }
+
+                    if root.data.kind == SheetKind.weather: Rectangle {
+                        height: hours.preferred-height + 24px;
+
+                        Sky {
+                            data: root.data.weather;
+                            border-radius: 20px;
+                        }
+
+                        hours := VerticalLayout {
+                            padding: 12px;
+
+                            HourCurve {
+                                data: root.data.weather;
+                                curve-height: 70px;
+                            }
+                        }
+                    }
+
+                    if root.data.kind == SheetKind.weather: HourStrip {
+                        hours: root.data.hourly;
+                    }
+
+                    if root.data.kind == SheetKind.weather: VerticalLayout {
+                        spacing: 0;
+                        for day in root.data.daily: DayRow {
+                            day: day;
+                        }
+                    }
+
+                    if root.data.details.length > 0: Details {
+                        rows: root.data.details;
+                    }
+                }
+            }
+        }
+    }
+}

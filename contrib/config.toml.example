@@ -1,0 +1,22 @@
+# Copy to /etc/hapanel/config.toml (system kiosk) or ~/.config/hapanel/config.toml (desktop).
+
+url = "https://homeassistant.local:8123"
+
+# Omit token_file when using systemd LoadCredential=ha-token:/etc/hapanel/token.
+# token_file = "/etc/hapanel/token"
+
+# Home Assistant dashboard url_path (omit to use your default dashboard).
+# dashboard = "dashboard-panel"
+
+# Show the host stats page after your dashboard views (default: true).
+# stats = true
+
+# Battery power supply: "auto" (default), "off", or "/sys/class/power_supply/<name>".
+# battery = "auto"
+
+# Uncomment to enable automatic screen brightness (sets day_percent on start,
+# dims to night_percent at night while idle, and fades back up on touch).
+# [backlight]
+# device = "auto"       # "auto", "off", or "/sys/class/backlight/<name>"
+# day_percent = 80      # 1..=100
+# night_percent = 15    # 0..=100, <= day_percent

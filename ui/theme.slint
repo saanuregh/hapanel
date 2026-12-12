@@ -1,0 +1,79 @@
+// Inter for text and Material Design Icons, bundled in assets/fonts/.
+import "../assets/fonts/InterVariable.ttf";
+import "../assets/fonts/MaterialDesignIcons.ttf";
+
+export global Theme {
+    out property <color> background: #060709;
+    // Cards: glass over the sky, so the page's colour shows through.
+    out property <color> card: #ffffff1a;
+    out property <color> border: #ffffff18;
+    out property <color> text: #f3f4f7;
+    // Bright enough for small text read at arm's length.
+    out property <color> muted: #bcc3ce;
+    out property <color> faint: #5a606d;
+    out property <color> good: #4cd68a;
+    out property <color> warn: #ffb547;
+    out property <color> bad: #ff5c5c;
+    // The brightest text and marks: big values, the current page, today.
+    out property <color> bright: #ffffff;
+    // HA's primary blue, for today in the calendar.
+    out property <color> primary: #03a9f4;
+    // Text drawn on an accent colour.
+    out property <color> on-accent: #101114;
+    // White washes over a card, faintest first: a graph's ground; grid lines and row grounds;
+    // insets at rest (chips, buttons, tracks); separators; a pressed card; a progress track.
+    out property <color> wash: #ffffff06;
+    out property <color> grid: #ffffff0a;
+    out property <color> well: #ffffff0c;
+    out property <color> line: #ffffff14;
+    out property <color> pressed: #ffffff1c;
+    out property <color> track: #ffffff26;
+    // The sheet's grab handle and the slider's step marks.
+    out property <color> handle: #ffffff30;
+    // The detail sheet and the scrim behind it.
+    out property <color> sheet: #14151b;
+    out property <color> scrim: #000000;
+    // The connection-state pill and the other page dots.
+    out property <color> warn-surface: #2a2214;
+    out property <color> dot: #6b7080;
+    // Chance of rain: in the sheet's daily rows, on the weather card (icon and figure), and as the
+    // sheet's hourly bars.
+    out property <color> rain: #7cc4ff;
+    out property <color> rain-text: #a8d8ff;
+    out property <color> rain-bar: #5aa9ff;
+    out property <length> margin: 12px;
+    out property <length> gap: 8px;
+    out property <length> radius: 20px;
+    // The type scale, for reading at arm's length: nothing under 12 px, labels about 13 px,
+    // values 16 px or more. Icons and the clock's digits keep sizes of their own.
+    out property <length> text-caption: 12.5px;
+    out property <length> text-label: 13.5px;
+    out property <length> text-body: 16px;
+    out property <length> text-value: 18px;
+    out property <length> text-heading: 20px;
+    out property <length> text-large: 28px;
+    out property <length> text-display: 46px;
+    out property <string> font: "Inter Variable";
+    out property <string> icons: "Material Design Icons";
+}
+
+// The page's sky, set from the sun and the weather (src/backdrop.rs).
+export global Backdrop {
+    in-out property <color> top: #111a3a;
+    in-out property <color> middle: #0b1128;
+    in-out property <color> glow: #3b3f8a;
+    in-out property <bool> night;
+}
+
+// Ambient motion: seconds, advanced by the window's timer only while something on screen moves.
+export global Motion {
+    in-out property <float> t;
+}
+
+export component Icon inherits Text {
+    in property <string> glyph;
+    text: root.glyph;
+    font-family: Theme.icons;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}

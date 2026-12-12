@@ -1,0 +1,18 @@
+{
+  "title": "Home",
+  "views": [
+    {
+      "path": "default_view",
+      "cards": [
+        {"type": "tile", "entity": "light.kitchen", "name": "Kitchen", "features": [{"type": "light-brightness"}]},
+        {"type": "button", "entity": "switch.fan_plug", "show_name": true},
+        {"type": "light", "entity": "light.bedroom", "name": {"type": "entity"}},
+        {"type": "markdown", "content": "Hello"},
+        {"type": "tile", "name": "No entity"},
+        {"type": "weather-forecast", "entity": "weather.home"},
+        {"type": "tile", "entity": "sensor.temperature"}
+      ]
+    },
+    {"title": "Second", "cards": [{"type": "tile", "entity": "light.ignored"}]}
+  ]
+}

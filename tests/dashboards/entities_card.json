@@ -1,0 +1,21 @@
+{
+  "views": [
+    {
+      "cards": [
+        {
+          "type": "entities",
+          "title": "Downstairs",
+          "tap_action": {"action": "none"},
+          "entities": [
+            "light.hall",
+            {"entity": "switch.heater", "name": "Heater"},
+            {"type": "divider"},
+            {"type": "section", "label": "Sensors"},
+            {"entity": "sensor.humidity", "name": {"type": "area"}, "tap_action": {"action": "toggle"}},
+            42
+          ]
+        }
+      ]
+    }
+  ]
+}

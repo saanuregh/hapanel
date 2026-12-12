@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Install Linux DRM/KMS and desktop headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libfontconfig1-dev libfreetype6-dev \
+            libdrm-dev libgbm-dev libinput-dev libxkbcommon-dev libudev-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            fonts-dejavu-core
+      - name: Format check
+        run: cargo fmt --check
+      - name: Test (no default features)
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+        run: cargo test --no-default-features
+      - name: Clippy (kiosk)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (desktop)
+        run: cargo clippy --no-default-features --features desktop --all-targets -- -D warnings

@@ -1,0 +1,315 @@
+import { Theme, Motion, Backdrop, Icon } from "theme.slint";
+import { PageData, StatTile, SheetData, SheetKind } from "data.slint";
+import { SectionView } from "cards.slint";
+import { Sheet } from "sheet.slint";
+import { Actions } from "actions.slint";
+import { StatsPage } from "stats.slint";
+
+// Motion is read by the UI tests, to check when the ambient animation runs.
+export { Motion, Backdrop } from "theme.slint";
+// Rust handles the user's actions through it (src/view/mod.rs).
+export { Actions } from "actions.slint";
+// Clock is set every second by src/strip.rs, from the view's clock.
+export { Clock } from "clock.slint";
+export {
+    TileData,
+    SectionData,
+    CardData,
+    CardKind,
+    PageData,
+    StatRow,
+    StatTile,
+    StatTone,
+    SheetData,
+    SheetKind,
+    WeatherData,
+    WeatherScene,
+    ClockSize,
+    ClockTicks,
+    DayData,
+    GraphLabel,
+    SegmentData,
+    HourData,
+} from "data.slint";
+
+export component PanelWindow inherits Window {
+    title: "hapanel";
+    preferred-width: 432px;
+    preferred-height: 898px;
+    // The connection state, shown under the strip only while not connected.
+    in property <string> status;
+    in property <string> message;
+    // The HA pages, one per dashboard view; the stats page comes after them when enabled.
+    in property <[PageData]> pages;
+    in property <bool> stats-enabled: true;
+    in property <[StatTile]> stats;
+    in property <SheetData> sheet;
+    in-out property <bool> sheet-open;
+    out property <int> current-page;
+    out property <int> page-count: root.pages.length + (root.stats-enabled ? 1 : 0);
+    // The stats page is the one after the HA pages; Rust reads it only while it is shown.
+    out property <bool> stats-shown: root.stats-enabled && root.current-page == root.pages.length;
+    callback stats-shown-changed(shown: bool);
+    // Only the current page and its neighbours are built, so Rust refreshes those (src/view/refresh.rs).
+    callback page-changed(page: int);
+    // The screen should be at full (day) brightness, or dimmed: at night once nobody has
+    // touched the panel for a minute (src/backlight.rs).
+    callback brightness-changed(bright: bool);
+    property <bool> bright: !Backdrop.night || root.lively;
+    changed bright => {
+        root.brightness-changed(self.bright);
+    }
+
+    changed stats-shown => {
+        root.stats-shown-changed(self.stats-shown);
+    }
+
+    // Every user action counts a touch (ui/actions.slint).
+    property <int> touches: Actions.touches;
+    changed touches => {
+        root.touched();
+    }
+
+    changed current-page => {
+        root.page-changed(self.current-page);
+    }
+
+    public function show-page(page: int) {
+        root.current-page = max(0, min(page, root.page-count - 1));
+        root.touched();
+    }
+
+    // Moves back to the last page that still exists, after a reload.
+    public function keep-page() {
+        root.current-page = max(0, min(root.current-page, root.page-count - 1));
+    }
+
+    // Restarts the countdown back to the top of the first page.
+    function touched() {
+        // restart() resets only a running timer and start() begins only a stopped one; stop() then
+        // start() in one handler leaves `running` unchanged, so it would not restart either.
+        if idle.running {
+            idle.restart();
+        } else {
+            idle.start();
+        }
+        if rest.running {
+            rest.restart();
+        } else {
+            rest.start();
+        }
+        root.lively = true;
+        root.resting = false;
+    }
+
+    // Motion runs smoothly for a minute after a touch, slows to an ambient pace, and stops after
+    // three: the panel is mostly unwatched, and every frame redraws the whole screen.
+    property <bool> lively: true;
+    property <bool> resting: false;
+
+    // The top band: the notch covers its middle, so only the page's name and dots sit either side.
+    property <length> strip: 36px;
+
+    // The sky (src/backdrop.rs), fading slowly when the sun or the weather changes it.
+    property <color> sky-top: Backdrop.top;
+    property <color> sky-middle: Backdrop.middle;
+    property <color> sky-glow: Backdrop.glow;
+    animate sky-top, sky-middle, sky-glow {
+        duration: 60s;
+        easing: ease-in-out;
+    }
+    background: @linear-gradient(180deg, root.sky-top 0%, root.sky-middle 35%, Theme.background 72%);
+    default-font-family: Theme.font;
+    default-font-size: Theme.text-label;
+
+    // Back to the top of the first page, sheet closed, when nobody has touched the panel a while.
+    idle := Timer {
+        interval: 60s;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.lively = false;
+            root.current-page = 0;
+            if root.sheet-open {
+                root.sheet-open = false;
+                Actions.sheet-closed();
+            }
+        }
+    }
+
+    rest := Timer {
+        interval: 180s;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.resting = true;
+        }
+    }
+
+    ambient := Timer {
+        interval: root.lively ? 33ms : 200ms;
+        running: !root.resting && !root.stats-shown && (root.pages[root.current-page].moving || (root.sheet-open && root.sheet.kind == SheetKind.weather));
+        triggered => {
+            Motion.t += root.lively ? 0.033 : 0.2;
+        }
+    }
+
+    // The sun's or moon's light at the top right of the sky.
+    Rectangle {
+        x: root.width * 0.85 - self.width / 2;
+        y: -self.height / 2;
+        width: root.width * 1.1;
+        height: self.width;
+        background: @radial-gradient(circle, root.sky-glow.with-alpha(0.5) 0%, transparent 70%);
+    }
+
+    swipe := SwipeGestureHandler {
+        y: root.strip;
+        height: root.height - root.strip;
+        handle-swipe-left: root.current-page < root.page-count - 1 && !root.sheet-open;
+        handle-swipe-right: root.current-page > 0 && !root.sheet-open;
+        property <length> drag: self.swiping ? self.current-position.x - self.pressed-position.x : 0;
+        swiped => {
+            if self.current-position.x < self.pressed-position.x - self.width / 5 {
+                root.show-page(root.current-page + 1);
+            } else if self.current-position.x > self.pressed-position.x + self.width / 5 {
+                root.show-page(root.current-page - 1);
+            }
+        }
+
+        pager := Rectangle {
+            property <length> offset: -root.current-page * swipe.width;
+            x: self.offset + swipe.drag;
+            animate x {
+                duration: swipe.swiping ? 0ms : 380ms;
+                easing: cubic-bezier(0.2, 0.9, 0.25, 1.0);
+            }
+            width: swipe.width * root.page-count;
+
+            for page[p] in root.pages: Rectangle {
+                x: p * swipe.width;
+                width: swipe.width;
+                if abs(p - root.current-page) <= 1: Flickable {
+                    content-height: content.preferred-height;
+
+                    content := VerticalLayout {
+                        // The same margin above the cards as beside them, clear of the notch.
+                        padding: Theme.margin;
+                        spacing: 6px;
+                        opacity: root.status != "" ? 0.55 : 1;
+                        animate opacity { duration: 400ms; }
+
+                        if root.message != "": Rectangle {
+                            height: message-text.preferred-height + 28px;
+                            border-radius: Theme.radius;
+                            background: Theme.card;
+
+                            message-text := Text {
+                                x: 14px;
+                                width: parent.width - 28px;
+                                text: root.message;
+                                wrap: word-wrap;
+                                color: Theme.muted;
+                            }
+                        }
+
+                        if page.sections.length == 0 && root.message == "": Text {
+                            text: "Nothing on this page can be shown here.";
+                            wrap: word-wrap;
+                            color: Theme.muted;
+                        }
+
+                        for section[s] in page.sections: SectionView {
+                            section: section;
+                            page: p;
+                            section-index: s;
+                        }
+                    }
+                }
+            }
+
+            if root.stats-enabled: Rectangle {
+                x: root.pages.length * swipe.width;
+                width: swipe.width;
+                if root.stats-shown || abs(root.pages.length - root.current-page) <= 1: StatsPage {
+                    stats: root.stats;
+                }
+            }
+        }
+    }
+
+    // The connection state, as a pill under the notch.
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.status != "" ? root.strip + 4px : -40px;
+        animate y {
+            duration: 400ms;
+            easing: ease-out-quart;
+        }
+        width: status-row.preferred-width + 24px;
+        height: 30px;
+        border-radius: 15px;
+        background: Theme.warn-surface;
+        border-width: 1px;
+        border-color: Theme.warn.with-alpha(0.4);
+
+        status-row := HorizontalLayout {
+            x: 12px;
+            spacing: 6px;
+
+            Icon {
+                glyph: "\u{F05AA}";
+                font-size: 15px;
+                color: Theme.warn;
+            }
+
+            Text {
+                text: root.status;
+                font-size: Theme.text-label;
+                font-weight: 600;
+                color: Theme.warn;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Left of the notch, the page's name; the stats page has no view of its own.
+    Text {
+        x: Theme.margin + 6px;
+        y: 0;
+        width: root.width * 0.3;
+        height: root.strip;
+        text: root.current-page < root.pages.length ? root.pages[root.current-page].title : (root.stats-enabled ? "Stats" : "");
+        font-size: Theme.text-body;
+        font-weight: 600;
+        color: Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    // Right of the notch, one dot per page; the current one is a pill.
+    HorizontalLayout {
+        x: root.width - self.width - Theme.margin - 6px;
+        y: 0;
+        width: self.preferred-width;
+        height: root.strip;
+        spacing: 8px;
+        for i in root.page-count: Rectangle {
+            width: i == root.current-page ? 24px : 8px;
+            animate width {
+                duration: 300ms;
+                easing: ease-out-quart;
+            }
+            height: 8px;
+            y: (root.strip - self.height) / 2;
+            border-radius: 4px;
+            background: i == root.current-page ? Theme.bright : Theme.dot;
+            animate background { duration: 300ms; }
+        }
+    }
+
+    Sheet {
+        data: root.sheet;
+        open <=> root.sheet-open;
+    }
+}

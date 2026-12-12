@@ -1,0 +1,37 @@
+{
+  "title": "Config title",
+  "views": [
+    {
+      "type": "sections",
+      "title": "Living",
+      "max_columns": 4,
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "heading", "heading": "Lights", "heading_style": "title"},
+            {"type": "tile", "entity": "light.lamp", "grid_options": {"columns": 6, "rows": 1}},
+            {"type": "tile", "entity": "light.ceiling"},
+            {"type": "heading", "heading": "Climate"},
+            {"type": "tile", "entity": "climate.hall", "features": [{"type": "target-temperature"}]}
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "tile", "entity": "fan.office"}
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "heading", "heading": "Empty"},
+            {"type": "markdown", "content": "nothing"}
+          ]
+        },
+        {"type": "grid", "cards": "broken"},
+        "not a section"
+      ]
+    }
+  ]
+}

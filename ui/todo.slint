@@ -1,0 +1,104 @@
+import { Theme, Icon } from "theme.slint";
+import { TodoData } from "data.slint";
+import { Pressable, CardHeader } from "tile.slint";
+
+// HA's to-do list card: the open items, each ticked off by tapping it. No add row: the panel has
+// no keyboard.
+export component TodoCard inherits Rectangle {
+    in property <TodoData> data;
+    callback action(name: string, value: string);
+
+    border-radius: Theme.radius;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    height: layout.preferred-height;
+
+    layout := VerticalLayout {
+        padding: 14px;
+        padding-top: 12px;
+        padding-bottom: 8px;
+
+        CardHeader {
+            glyph: "\u{F08A8}";
+            title: root.data.title;
+
+            Text {
+                text: root.data.open;
+                font-size: Theme.text-label;
+                font-weight: 500;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.data.items.length == 0: HorizontalLayout {
+            spacing: 10px;
+            height: 40px;
+            alignment: start;
+
+            Icon {
+                glyph: "\u{F05E1}";
+                font-size: 22px;
+                color: Theme.good;
+            }
+
+            Text {
+                text: "Nothing to do";
+                font-size: Theme.text-body;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+
+        for item[i] in root.data.items: Pressable {
+            height: 50px;
+            label: item.summary;
+            enabled: !item.ticked;
+            tapped => {
+                root.action("done", item.uid);
+            }
+            if i > 0: Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.well;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 12px;
+                    background: item.ticked ? Theme.good : transparent;
+                    border-width: item.ticked ? 0px : 2px;
+                    border-color: Theme.muted;
+                    if item.ticked: Icon {
+                        glyph: "\u{F012C}";
+                        font-size: 16px;
+                        color: Theme.background;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+
+                    Text {
+                        text: item.summary;
+                        font-size: Theme.text-body;
+                        color: item.ticked ? Theme.muted : Theme.text;
+                        overflow: elide;
+                    }
+
+                    if item.due != "": Text {
+                        text: item.due;
+                        font-size: Theme.text-caption;
+                        color: item.late && !item.ticked ? Theme.bad : Theme.muted;
+                    }
+                }
+            }
+        }
+    }
+}

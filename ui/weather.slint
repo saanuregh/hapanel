@@ -1,0 +1,351 @@
+import { Theme, Motion, Icon } from "theme.slint";
+import { WeatherData, WeatherScene } from "data.slint";
+import { Pressable } from "tile.slint";
+
+// The sky behind the weather: a gradient from the Rust side plus moving layers for the condition.
+export component Sky inherits Rectangle {
+    in property <WeatherData> data;
+    property <WeatherScene> scene: root.data.scene;
+    property <bool> sunlit: root.scene == WeatherScene.clear || root.scene == WeatherScene.partly-cloudy;
+    property <float> t: Motion.t;
+
+    property <color> top: root.data.sky-top;
+    property <color> bottom: root.data.sky-bottom;
+    animate top, bottom { duration: 1200ms; }
+    background: @linear-gradient(165deg, root.top 0%, root.bottom 100%);
+
+    // No rounded clip: on the GPU renderer that redraws the whole sky into a texture every frame.
+    // The glow gets a square clip and sits far enough from the corners to fade out before them;
+    // everything else moves inside a band below and above the rounded corners.
+
+    // Sun or moon glow, breathing slowly.
+    if root.sunlit: Rectangle {
+        clip: true;
+
+        Rectangle {
+            property <float> breath: 0.85 + 0.15 * sin(root.t * 40deg);
+            x: parent.width - 100px - self.width / 2;
+            y: 40px - self.height / 2;
+            width: 230px * self.breath;
+            height: self.width;
+            background: @radial-gradient(circle, (root.data.night ? #c9d4ff : #ffd36a).with-alpha(root.scene == WeatherScene.clear ? 0.42 : 0.22) 0%, transparent 70%);
+        }
+    }
+
+    band := Rectangle {
+        y: root.border-radius;
+        height: root.height - 2 * root.border-radius;
+        clip: true;
+
+        // Stars on clear and partly cloudy nights.
+        if root.data.night && root.sunlit: Rectangle {
+            for star[i] in 12: Rectangle {
+                x: mod(i * 97px + 13px, parent.width);
+                y: mod(i * 41px + 7px, parent.height * 0.55);
+                width: mod(i, 3) == 0 ? 2px : 1.4px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: white;
+                opacity: 0.25 + 0.5 * abs(sin(root.t * (25deg + i * 3deg) + i * 40deg));
+            }
+        }
+
+        // Soft clouds drifting across.
+        if root.scene != WeatherScene.clear && root.scene != WeatherScene.fog && root.scene != WeatherScene.windy: Rectangle {
+            for cloud[i] in 2: Rectangle {
+                property <length> span: parent.width + 260px;
+                x: mod(root.t * (6px + i * 3px) + i * 170px, self.span) - 200px;
+                y: 6px + i * 30px;
+                width: 220px - i * 30px;
+                height: 70px - i * 10px;
+                background: @radial-gradient(ellipse, #ffffff.with-alpha(root.scene == WeatherScene.partly-cloudy ? 0.08 : 0.12) 0%, transparent 70%);
+            }
+        }
+
+        // Fog: wide pale bands swaying.
+        if root.scene == WeatherScene.fog: Rectangle {
+            for band[i] in 3: Rectangle {
+                x: -60px + 40px * sin(root.t * (10deg + i * 4deg) + i * 70deg);
+                y: 14px + i * 56px;
+                width: parent.width * 0.9;
+                height: 46px;
+                background: @radial-gradient(ellipse, #ffffff.with-alpha(0.07) 0%, transparent 70%);
+            }
+        }
+
+        // Rain streaks, heavier when pouring or stormy.
+        if root.scene == WeatherScene.rain || root.scene == WeatherScene.pouring || root.scene == WeatherScene.lightning: Rectangle {
+            for drop[i] in (root.scene == WeatherScene.rain ? 10 : 16): Rectangle {
+                property <float> speed: 0.9 + mod(i * 7, 5) / 10;
+                x: mod(i * 79px + 11px, parent.width);
+                y: mod(root.t * 160px * self.speed + i * 37px, parent.height + 40px) - 30px;
+                width: 1.4px;
+                height: 14px + mod(i, 3) * 4px;
+                border-radius: 1px;
+                background: @linear-gradient(180deg, transparent 0%, #9ec9ff.with-alpha(0.45) 100%);
+                transform-rotation: 12deg;
+            }
+        }
+
+        // Snow drifting down and sideways.
+        if root.scene == WeatherScene.snow: Rectangle {
+            for flake[i] in 12: Rectangle {
+                x: mod(i * 97px, parent.width) + 10px * sin(root.t * 50deg + i * 30deg);
+                y: mod(root.t * (18px + mod(i, 4) * 6px) + i * 29px, parent.height + 10px) - 6px;
+                width: 3px + mod(i, 3) * 1px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: #ffffff.with-alpha(0.7);
+            }
+        }
+
+        // Wind: thin streaks gliding right, spread over the band.
+        if root.scene == WeatherScene.windy: Rectangle {
+            for gust[i] in 4: Rectangle {
+                x: mod(root.t * (90px + i * 20px) + i * 120px, parent.width + 160px) - 120px;
+                y: parent.height * (i + 0.5) / 4;
+                width: 70px + mod(i, 3) * 30px;
+                height: 1.5px;
+                background: @linear-gradient(90deg, transparent 0%, #ffffff.with-alpha(0.22) 50%, transparent 100%);
+            }
+        }
+    }
+
+    // A lightning flash every few seconds.
+    if root.scene == WeatherScene.lightning: Rectangle {
+        border-radius: root.border-radius;
+        background: #dfe6ff;
+        opacity: mod(root.t, 6.5) < 0.12 ? 0.16 : mod(root.t, 6.5) < 0.2 ? 0.05 : 0;
+    }
+
+    // Night dims everything a little.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: #000000;
+        opacity: root.data.night ? 0.22 : 0;
+        animate opacity { duration: 1200ms; }
+    }
+
+    @children
+}
+
+// The next hours' temperatures as a curve, with temperatures over its turning points.
+export component HourCurve inherits Rectangle {
+    in property <WeatherData> data;
+    in property <length> curve-height: 56px;
+    property <float> reveal: 0;
+    init => {
+        self.reveal = 1;
+    }
+    animate reveal {
+        duration: 1100ms;
+        easing: ease-out-quart;
+    }
+    height: self.curve-height + 32px;
+
+    Rectangle {
+        y: 16px;
+        height: root.curve-height;
+
+        Rectangle {
+            cache-rendering-hint: true;
+            x: 0;
+            width: parent.width * root.reveal;
+            clip: true;
+
+            Path {
+                x: 0;
+                width: root.width;
+                height: root.curve-height;
+                commands: root.data.curve-area;
+                viewbox-width: 1000;
+                viewbox-height: 1000;
+                fit: fill;
+                fill: @linear-gradient(180deg, #ffd36a.with-alpha(0.28) 0%, #ffd36a.with-alpha(0) 100%);
+            }
+
+            Path {
+                x: 0;
+                width: root.width;
+                height: root.curve-height;
+                commands: root.data.curve-line;
+                viewbox-width: 1000;
+                viewbox-height: 1000;
+                fit: fill;
+                stroke: @linear-gradient(90deg, #ffe29a 0%, #ffb35c 100%);
+                stroke-width: 2px;
+                stroke-line-cap: round;
+            }
+        }
+
+        for label[i] in root.data.curve-labels: Text {
+            x: clamp(label.x * parent.width - self.width / 2, 0, parent.width - self.width);
+            y: label.y * parent.height - 17px;
+            text: label.text;
+            font-size: Theme.text-label;
+            font-weight: 600;
+            color: Theme.bright;
+            opacity: root.reveal;
+        }
+
+        // Now: a glowing dot at the curve's start; the halo is a gradient, cheaper than a shadow.
+        if root.data.curve-labels.length > 0: Rectangle {
+            x: 0;
+            y: root.data.curve-labels[0].y * parent.height;
+            width: 0;
+            height: 0;
+
+            Rectangle {
+                x: -15px;
+                y: -15px;
+                width: 30px;
+                height: 30px;
+                background: @radial-gradient(circle, #ffd36a 0%, transparent 70%);
+                opacity: 0.65;
+            }
+
+            Rectangle {
+                x: -5px;
+                y: -5px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: white;
+            }
+        }
+    }
+
+    for hour in root.data.hours: Text {
+        x: clamp(hour.x * parent.width - self.width / 2, 0, parent.width - self.width);
+        y: parent.height - 13px;
+        text: hour.text;
+        font-size: Theme.text-caption;
+        color: Theme.muted;
+    }
+}
+
+// A day's temperature range on the week's scale: a track with the low-to-high span drawn over it.
+export component RangeBar inherits Rectangle {
+    in property <float> from;
+    in property <float> to;
+    in property <length> thickness;
+    in property <color> track;
+    border-radius: root.thickness / 2;
+    background: root.track;
+
+    Rectangle {
+        x: parent.width * root.from;
+        width: max(root.thickness, parent.width * (root.to - root.from));
+        border-radius: root.thickness / 2;
+        background: @linear-gradient(90deg, #7cc4ff 0%, #ffb35c 100%);
+    }
+}
+
+component ConditionText inherits Text {
+    font-size: Theme.text-value;
+    font-weight: 600;
+    color: Theme.bright;
+    overflow: elide;
+}
+
+// HA's weather forecast card as now and today: temperature and icon, the condition and today's
+// chance of rain, feels-like, humidity and the day's high and low, and the next day's curve. The readings
+// and the week are in the weather sheet.
+export component WeatherCard inherits Pressable {
+    in property <WeatherData> data;
+    label: "Weather, " + root.data.condition;
+    // Glass like every other card: the page's sky already shows the weather.
+    border-radius: Theme.radius;
+    background: Theme.card;
+    height: content.preferred-height;
+    // A narrow card, such as half a row, puts the condition on a line of its own. Decided by
+    // width, not by the condition's length, so cards side by side keep the same layout.
+    property <bool> narrow: root.width < 300px;
+
+    content := VerticalLayout {
+        padding: 14px;
+        padding-top: 10px;
+        padding-bottom: 12px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                Text {
+                    text: root.data.temperature;
+                    font-size: Theme.text-display;
+                    font-weight: 600;
+                    letter-spacing: -2px;
+                    color: Theme.bright;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    padding-top: 8px;
+                    alignment: start;
+
+                    Text {
+                        text: root.data.unit;
+                        font-size: Theme.text-value;
+                        font-weight: 500;
+                        color: Theme.text;
+                    }
+                }
+            }
+
+            Icon {
+                glyph: root.data.icon;
+                font-size: 40px;
+                color: root.data.icon-color;
+                width: 50px;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+                if !root.narrow: ConditionText {
+                    text: root.data.condition;
+                    horizontal-alignment: right;
+                }
+
+                if root.data.rain != "": HorizontalLayout {
+                    alignment: end;
+                    spacing: 5px;
+
+                    Icon {
+                        glyph: "\u{F054A}";
+                        font-size: 17px;
+                        color: Theme.rain-text;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: root.data.rain;
+                        font-size: Theme.text-body;
+                        font-weight: 600;
+                        color: Theme.rain-text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.narrow: ConditionText {
+            text: root.data.condition;
+        }
+
+        Text {
+            text: root.data.detail;
+            font-size: Theme.text-label;
+            color: Theme.muted;
+            overflow: elide;
+        }
+
+        if root.data.curve-line != "": HourCurve {
+            data: root.data;
+            curve-height: 38px;
+        }
+    }
+}

@@ -1,0 +1,163 @@
+import { Theme } from "theme.slint";
+import { ClockData, ClockSize, ClockTicks } from "data.slint";
+
+// The local time, set by src/strip.rs every second. Only what reads `second` redraws each second.
+export global Clock {
+    in property <int> hour;
+    in property <int> minute;
+    in property <int> second;
+}
+
+// A line from the face's centre, on a 200 × 200 viewbox; drawn as a path rather than a rotated
+// rectangle, which the software renderer used for screenshots cannot rotate.
+component Hand inherits Path {
+    in property <float> length;
+    in property <angle> angle;
+    viewbox-width: 200;
+    viewbox-height: 200;
+    commands: "M 100 100 L " + (100 + root.length * sin(root.angle)) + " " + (100 - root.length * cos(root.angle));
+    stroke-line-cap: round;
+}
+
+component Face inherits Rectangle {
+    in property <ClockData> data;
+    property <length> radius: self.width / 2;
+    property <int> marks: root.data.ticks == ClockTicks.minute ? 60 : root.data.ticks == ClockTicks.hour ? 12 : root.data.ticks == ClockTicks.quarter ? 4 : 0;
+    height: self.width;
+    border-radius: self.radius;
+    background: #ffffff08;
+    border-width: root.data.border ? 2px : 0;
+    border-color: #ffffff30;
+
+    for i in root.marks: Rectangle {
+        // Every fifth mark of sixty is an hour mark, bigger and brighter.
+        property <bool> major: root.marks != 60 || mod(i, 5) == 0;
+        property <angle> at: i * 360deg / root.marks;
+        property <length> from-centre: root.radius * 0.84;
+        x: root.radius + self.from-centre * sin(self.at) - self.width / 2;
+        y: root.radius - self.from-centre * cos(self.at) - self.height / 2;
+        width: self.major ? 5px : 2.5px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: self.major ? #ffffffb0 : #ffffff50;
+    }
+
+    Hand {
+        length: 50;
+        angle: (mod(Clock.hour, 12) + Clock.minute / 60) * 30deg;
+        stroke: Theme.text;
+        stroke-width: 5px;
+    }
+
+    Hand {
+        length: 72;
+        angle: Clock.minute * 6deg;
+        stroke: Theme.text;
+        stroke-width: 3.5px;
+    }
+
+    if root.data.seconds: Hand {
+        length: 80;
+        angle: Clock.second * 6deg;
+        stroke: Theme.warn;
+        stroke-width: 1.5px;
+    }
+
+    Rectangle {
+        x: root.radius - 4px;
+        y: root.radius - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.data.seconds ? Theme.warn : Theme.text;
+    }
+}
+
+// HA's clock card: digital or analog, with seconds and a date line when asked for.
+export component ClockCard inherits Rectangle {
+    in property <ClockData> data;
+    // Heavy and large: the panel is read from across the room, but never wider than the card.
+    property <length> asked: root.data.size == ClockSize.large ? 84px : root.data.size == ClockSize.medium ? 64px : 44px;
+    // The digital time's width in digit heights, measured, plus the seconds or AM/PM column.
+    property <float> span: measure.preferred-width / 100px + (root.data.seconds || root.data.twelve-hour ? 0.62 : 0);
+    property <length> digits: max(12px, min(root.asked, (root.width - 2 * 14px - 4px) / root.span));
+    property <int> hour: root.data.twelve-hour ? mod(Clock.hour + 11, 12) + 1 : Clock.hour;
+    property <string> time: (root.data.twelve-hour || root.hour >= 10 ? "" : "0") + root.hour + ":" + (Clock.minute < 10 ? "0" : "") + Clock.minute;
+    border-radius: Theme.radius;
+    background: root.data.background ? Theme.card : transparent;
+    height: layout.preferred-height;
+
+    // The time at a fixed size, to measure it in this font without depending on `digits`.
+    measure := Text {
+        x: 0;
+        y: 0;
+        visible: false;
+        text: root.time;
+        font-size: 100px;
+        font-weight: 600;
+        letter-spacing: -1px;
+    }
+
+    layout := VerticalLayout {
+        padding: 14px;
+        padding-top: root.data.title != "" ? 10px : 14px;
+        spacing: 4px;
+
+        if root.data.title != "": Text {
+            text: root.data.title;
+            font-size: Theme.text-label;
+            font-weight: 600;
+            color: Theme.muted;
+        }
+
+        if !root.data.analog: HorizontalLayout {
+            alignment: center;
+            spacing: 4px;
+
+            Text {
+                text: root.time;
+                font-size: root.digits;
+                font-weight: 600;
+                letter-spacing: -1px;
+                color: Theme.text;
+            }
+
+            // Fixed widths, so the time does not shift as the digits change width.
+            if root.data.seconds || root.data.twelve-hour: VerticalLayout {
+                alignment: end;
+                padding-bottom: root.digits * 0.16;
+                if root.data.twelve-hour: Text {
+                    text: Clock.hour < 12 ? "AM" : "PM";
+                    font-size: root.digits * 0.3;
+                    font-weight: 700;
+                    color: Theme.muted;
+                }
+
+                if root.data.seconds: Text {
+                    width: root.digits * 0.62;
+                    text: (Clock.second < 10 ? "0" : "") + Clock.second;
+                    font-size: root.digits * 0.42;
+                    font-weight: 600;
+                    color: Theme.muted;
+                }
+            }
+        }
+
+        if root.data.analog: HorizontalLayout {
+            alignment: center;
+
+            Face {
+                width: root.data.size == ClockSize.large ? 200px : root.data.size == ClockSize.medium ? 150px : 110px;
+                data: root.data;
+            }
+        }
+
+        if root.data.date != "": Text {
+            text: root.data.date;
+            horizontal-alignment: center;
+            font-size: Theme.text-body;
+            font-weight: 600;
+            color: Theme.muted;
+        }
+    }
+}

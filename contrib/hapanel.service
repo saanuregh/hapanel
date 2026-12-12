@@ -1,0 +1,56 @@
+[Unit]
+Description=hapanel native Home Assistant wall panel
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/hapanel/token
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/hapanel --config /etc/hapanel/config.toml
+WatchdogSec=60
+Restart=always
+RestartSec=2
+
+# Backend: linuxkms-femtovg (GPU) or linuxkms-software (CPU fallback).
+Environment=SLINT_BACKEND=linuxkms-femtovg
+# Adjust logical UI scale to match your screen DPI (e.g. 2.5 on a 1080p phone).
+# Environment=SLINT_SCALE_FACTOR=2.5
+Environment=XDG_CACHE_HOME=/var/cache/hapanel
+
+LoadCredential=ha-token:/etc/hapanel/token
+DynamicUser=true
+SupplementaryGroups=video render input
+CacheDirectory=hapanel
+
+PrivateDevices=true
+BindPaths=/dev/dri /dev/input
+DeviceAllow=char-drm rw
+DeviceAllow=char-input rw
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+MemoryMax=256M
+
+# If you enable [backlight] in /etc/hapanel/config.toml, install
+# contrib/99-hapanel-backlight.rules and uncomment ONE of the two options below:
+#   Option A (explicit device, keeps ProtectKernelTunables=true):
+# ReadWritePaths=/sys/class/backlight/backlight/brightness
+#   Option B (auto-detected device):
+# ProtectKernelTunables=false
+# ReadWritePaths=/sys/devices
+
+[Install]
+WantedBy=multi-user.target

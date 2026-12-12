@@ -1,0 +1,64 @@
+// Every user action. The UI calls the functions, which count the touch and then invoke the
+// matching callback; Rust handles the callbacks (src/view/mod.rs). Pages, sections and cards are
+// indexes into PanelWindow.pages.
+export global Actions {
+    // Changes on every touch; the window restarts its idle countdown when it does.
+    out property <int> touches;
+
+    callback tapped(page: int, section: int, card: int);
+    callback held(page: int, section: int, card: int);
+    // A long press on one entity inside a card, such as a distribution segment.
+    callback entity-held(entity: string);
+    // A control inside a media, calendar or to-do card (src/view/extras.rs).
+    callback card-action(page: int, section: int, card: int, name: string, value: string);
+    callback sheet-closed();
+    callback sheet-toggle();
+    callback sheet-level(level: float);
+    callback sheet-preset(index: int);
+    callback sheet-swatch(index: int);
+
+    public function tap(page: int, section: int, card: int) {
+        root.touches += 1;
+        root.tapped(page, section, card);
+    }
+
+    public function hold(page: int, section: int, card: int) {
+        root.touches += 1;
+        root.held(page, section, card);
+    }
+
+    public function hold-entity(entity: string) {
+        root.touches += 1;
+        root.entity-held(entity);
+    }
+
+    public function act(page: int, section: int, card: int, name: string, value: string) {
+        root.touches += 1;
+        root.card-action(page, section, card, name, value);
+    }
+
+    public function close-sheet() {
+        root.touches += 1;
+        root.sheet-closed();
+    }
+
+    public function toggle-sheet() {
+        root.touches += 1;
+        root.sheet-toggle();
+    }
+
+    public function set-level(level: float) {
+        root.touches += 1;
+        root.sheet-level(level);
+    }
+
+    public function pick-preset(index: int) {
+        root.touches += 1;
+        root.sheet-preset(index);
+    }
+
+    public function pick-swatch(index: int) {
+        root.touches += 1;
+        root.sheet-swatch(index);
+    }
+}

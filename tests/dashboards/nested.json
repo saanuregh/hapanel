@@ -1,0 +1,25 @@
+{
+  "views": [
+    {
+      "cards": [
+        {
+          "type": "vertical-stack",
+          "cards": [
+            {"type": "tile", "entity": "light.a"},
+            {
+              "type": "horizontal-stack",
+              "cards": [
+                {"type": "button", "entity": "switch.b"},
+                {"type": "grid", "columns": 2, "square": false, "cards": [
+                  {"type": "tile", "entity": "input_boolean.c"},
+                  {"type": "tile", "entity": "automation.d"}
+                ]}
+              ]
+            }
+          ]
+        },
+        {"type": "tile", "entity": "light.e"}
+      ]
+    }
+  ]
+}

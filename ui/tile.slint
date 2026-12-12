@@ -1,0 +1,400 @@
+import { Theme, Motion, Icon } from "theme.slint";
+import { TileData } from "data.slint";
+
+// Shrinks a little while pressed; a press held for 450 ms is a long-press instead of a tap.
+export component Pressable inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback tapped();
+    callback held();
+    property <bool> held-fired;
+    out property <bool> pressed: touch.pressed;
+
+    transform-scale: touch.pressed ? 96% : 100%;
+    animate transform-scale {
+        duration: 160ms;
+        easing: ease-out-quart;
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.tapped();
+    }
+
+    hold := Timer {
+        interval: 450ms;
+        running: touch.pressed && !root.held-fired;
+        triggered => {
+            root.held-fired = true;
+            root.held();
+        }
+    }
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.held-fired = false;
+            }
+        }
+        clicked => {
+            if !root.held-fired && root.enabled {
+                root.tapped();
+            }
+        }
+    }
+
+    @children
+}
+
+// A round icon button; set its width and height. `rest` is its fill when not pressed.
+export component RoundButton inherits Pressable {
+    in property <string> glyph;
+    in property <length> icon-size: 22px;
+    in property <color> rest: transparent;
+    border-radius: min(self.width, self.height) / 2;
+    background: self.pressed ? Theme.pressed : root.rest;
+
+    Icon {
+        glyph: root.glyph;
+        font-size: root.icon-size;
+        color: Theme.text;
+    }
+}
+
+// A card's top row: a muted icon and a title, then whatever the card puts after them.
+export component CardHeader inherits HorizontalLayout {
+    in property <string> glyph;
+    in property <string> title;
+    spacing: 4px;
+    height: 36px;
+
+    Icon {
+        glyph: root.glyph;
+        font-size: 20px;
+        color: Theme.muted;
+        width: 28px;
+        horizontal-alignment: left;
+    }
+
+    Text {
+        text: root.title;
+        font-size: Theme.text-value;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
+    }
+
+    @children
+}
+
+export component Bubble inherits Rectangle {
+    in property <string> glyph;
+    in property <color> accent;
+    in property <bool> lit;
+    in property <float> spin;
+    in property <length> size: 36px;
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+    background: root.lit ? root.accent.with-alpha(0.22) : Theme.well;
+    animate background { duration: 350ms; }
+
+    Icon {
+        glyph: root.glyph;
+        font-size: root.size * 0.55;
+        color: root.lit ? root.accent : Theme.muted;
+        animate color { duration: 350ms; }
+        transform-rotation: root.spin > 0 ? Motion.t * root.spin * 360deg : 0deg;
+    }
+}
+
+// The "on" look of tiles, lamps and chips: a wash of the accent from the top left, faded rather
+// than swapped. Set its border radius to its parent's.
+export component LitWash inherits Rectangle {
+    in property <color> accent;
+    in property <bool> lit;
+    opacity: root.lit ? 1 : 0;
+    animate opacity {
+        duration: 450ms;
+        easing: ease-in-out;
+    }
+    background: @linear-gradient(145deg, root.accent.with-alpha(0.30) 0%, root.accent.with-alpha(0.08) 55%, transparent 100%);
+}
+
+// The graph under a sensor tile, drawn in from the left once.
+export component Sparkline inherits Rectangle {
+    in property <string> line;
+    in property <string> area;
+    in property <color> accent;
+    in property <length> stroke: 1.8px;
+    property <float> reveal: 0;
+    init => {
+        self.reveal = 1;
+    }
+    animate reveal {
+        duration: 900ms;
+        easing: ease-out-quart;
+    }
+
+    // Kept as a texture: the GPU renderer would otherwise rebuild both paths every frame.
+    cache-rendering-hint: true;
+
+    Rectangle {
+        x: 0;
+        width: parent.width * root.reveal;
+        clip: true;
+
+        Path {
+            x: 0;
+            width: root.width;
+            height: root.height;
+            commands: root.area;
+            viewbox-width: 1000;
+            viewbox-height: 1000;
+            fit: fill;
+            fill: @linear-gradient(180deg, root.accent.with-alpha(0.38) 0%, root.accent.with-alpha(0) 100%);
+        }
+
+        Path {
+            x: 0;
+            width: root.width;
+            height: root.height;
+            commands: root.line;
+            viewbox-width: 1000;
+            viewbox-height: 1000;
+            fit: fill;
+            stroke: root.accent;
+            stroke-width: root.stroke;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+}
+
+// A tile's name over its state, as the lamp and plain tiles show them.
+component NameValue inherits VerticalLayout {
+    in property <TileData> data;
+    in property <bool> lit;
+    spacing: 1px;
+
+    Text {
+        text: root.data.name;
+        font-size: Theme.text-body;
+        font-weight: 600;
+        color: root.data.available ? Theme.text : Theme.faint;
+        overflow: elide;
+    }
+
+    Text {
+        text: root.data.value;
+        font-size: Theme.text-label;
+        color: root.lit ? root.data.accent.mix(Theme.bright, 0.55) : Theme.muted;
+        overflow: elide;
+    }
+}
+
+export component TileView inherits Pressable {
+    in property <TileData> data;
+    property <bool> lit: root.data.on && root.data.available;
+    property <bool> graph: root.data.graph-line != "";
+    // HA's vertical tile: the icon above the name.
+    property <bool> stacked: root.data.vertical;
+    // A light is drawn as a lamp: a big bulb, and when on the tile takes a tint of the light's colour.
+    property <bool> lamp: root.data.lamp && !root.graph;
+
+    label: root.data.name;
+    enabled: root.data.tappable && root.data.available;
+    border-radius: Theme.radius;
+    background: Theme.card;
+
+    LitWash {
+        border-radius: root.border-radius;
+        accent: root.data.accent;
+        lit: root.lit;
+    }
+
+    if root.lamp: Rectangle {
+        // The bulb, with a halo when lit.
+        x: 12px;
+        y: root.stacked ? 11px : (parent.height - 14px - self.height) / 2 + 7px;
+        width: 34px;
+        height: 34px;
+
+        Rectangle {
+            x: -14px;
+            y: -14px;
+            width: 62px;
+            height: 62px;
+            opacity: root.lit ? 1 : 0;
+            animate opacity { duration: 350ms; }
+            background: @radial-gradient(circle, root.data.accent.with-alpha(0.45) 0%, transparent 65%);
+        }
+
+        Icon {
+            glyph: root.data.icon;
+            font-size: 32px;
+            color: !root.data.available ? Theme.faint : root.lit ? root.data.accent : Theme.muted;
+            animate color { duration: 350ms; }
+        }
+    }
+
+    if root.lamp: NameValue {
+        x: root.stacked ? 12px : 58px;
+        width: parent.width - self.x - 12px;
+        // Keeps the text above the level bar along the bottom edge.
+        padding-bottom: 14px;
+        data: root.data;
+        lit: root.lit;
+        alignment: root.stacked ? end : center;
+    }
+
+    // Below the value: name and value end about 66 px down.
+    if root.graph: Sparkline {
+        // Inset like the text and ending above the rounded corners, so the tile needs no clip.
+        x: 12px;
+        width: parent.width - 24px;
+        y: parent.height - self.height - 12px;
+        height: parent.height - 68px - 12px;
+        line: root.data.graph-line;
+        area: root.data.graph-area;
+        accent: root.data.accent;
+    }
+
+    if root.graph: VerticalLayout {
+        // Narrow sides, so names such as "Relative Humidity" fit at a readable size.
+        padding: 10px;
+        padding-top: 11px;
+        spacing: 2px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 5px;
+
+            Text {
+                text: root.data.name;
+                font-size: Theme.text-label;
+                font-weight: 500;
+                letter-spacing: -0.2px;
+                color: Theme.muted;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            if root.data.badge != "": Text {
+                text: root.data.badge;
+                font-size: Theme.text-label;
+                font-weight: 600;
+                color: root.data.badge-color;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 3px;
+            // The unit carries its own leading space where it needs one.
+            HorizontalLayout {
+                horizontal-stretch: 1;
+
+                Text {
+                    text: root.data.value;
+                    font-size: Theme.text-large;
+                    font-weight: 600;
+                    letter-spacing: -0.5px;
+                    color: root.data.available ? Theme.text : Theme.faint;
+                }
+
+                Text {
+                    text: root.data.unit;
+                    font-size: Theme.text-label;
+                    font-weight: 500;
+                    color: Theme.muted;
+                    vertical-alignment: bottom;
+                    horizontal-stretch: 1;
+                    height: 25px;
+                }
+            }
+
+            Icon {
+                glyph: root.data.icon;
+                font-size: 16px;
+                color: root.data.accent;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if !root.graph && !root.lamp && root.stacked: VerticalLayout {
+        padding: 12px;
+        padding-top: 11px;
+        padding-bottom: 14px;
+        spacing: 1px;
+
+        Bubble {
+            glyph: root.data.icon;
+            accent: root.data.accent;
+            lit: root.lit;
+            spin: root.data.spin;
+            size: 30px;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        NameValue {
+            data: root.data;
+            lit: root.lit;
+        }
+    }
+
+    if !root.graph && !root.lamp && !root.stacked: HorizontalLayout {
+        // Placed, so its fixed-size content does not cap the tile's height: the row stretches it.
+        x: 0;
+        y: 0;
+        padding: 12px;
+        // Keeps the text above the level bar along the bottom edge.
+        padding-bottom: 16px;
+        spacing: 11px;
+        alignment: start;
+
+        Bubble {
+            y: (parent.height - self.height) / 2;
+            glyph: root.data.icon;
+            accent: root.data.accent;
+            lit: root.lit;
+            spin: root.data.spin;
+            size: 38px;
+        }
+
+        NameValue {
+            data: root.data;
+            lit: root.lit;
+            alignment: center;
+        }
+    }
+
+    // Brightness or speed along the bottom edge.
+    if root.data.level >= 0 && !root.graph: Rectangle {
+        x: 12px;
+        y: parent.height - 8px;
+        width: parent.width - 24px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.line;
+        opacity: root.lit ? 1 : 0;
+        animate opacity { duration: 450ms; }
+
+        Rectangle {
+            x: 0;
+            width: parent.width * (root.lit ? root.data.level : 0);
+            animate width {
+                duration: 450ms;
+                easing: ease-out-quart;
+            }
+            border-radius: 1.5px;
+            background: root.data.accent;
+        }
+    }
+}
