@@ -1,0 +1,85 @@
+#ifndef LV_CONF_H
+#define LV_CONF_H
+
+#define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_XRGB8888
+
+#define LV_USE_STDLIB_MALLOC  LV_STDLIB_CLIB
+#define LV_USE_STDLIB_STRING  LV_STDLIB_CLIB
+#define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
+
+#define LV_USE_OS LV_OS_NONE
+
+#define LV_USE_FLOAT 1
+#define LV_USE_MATRIX 1
+#define LV_USE_VECTOR_GRAPHIC 1
+#define LV_USE_THORVG 1
+#define LV_USE_THORVG_INTERNAL 1
+
+#define LV_USE_DRAW_SW 1
+#define LV_DRAW_SW_SUPPORT_RGB565 0
+#define LV_DRAW_SW_SUPPORT_RGB565_SWAPPED 0
+#define LV_DRAW_SW_SUPPORT_RGB888 1
+#define LV_DRAW_SW_SUPPORT_XRGB8888 1
+#define LV_DRAW_SW_SUPPORT_ARGB8888 1
+#define LV_USE_DRAW_SW_COMPLEX_GRADIENTS 1
+
+/* LV_USE_DRAW_OPENGLES drops LV_DRAW_TASK_TYPE_VECTOR in LVGL v9.6.0, and
+ * LV_USE_DRAW_NANOVG breaks 3-stop gradients and forces RENDER_MODE_FULL. */
+#define LV_USE_DRAW_OPENGLES 0
+#define LV_USE_DRAW_NANOVG 0
+#if LV_USE_DRAW_OPENGLES
+#error "LV_USE_DRAW_OPENGLES must stay 0 (drops ThorVG vector tasks in LVGL v9.6.0)"
+#endif
+#if LV_USE_DRAW_NANOVG
+#error "LV_USE_DRAW_NANOVG must stay 0 (breaks 3-stop gradients and partial redraw)"
+#endif
+
+#define LV_USE_FREETYPE 1
+#define LV_FREETYPE_USE_LVGL_PORT 0
+#define LV_FREETYPE_CACHE_FT_GLYPH_CNT 512
+
+#define LV_FONT_DEFAULT &lv_font_montserrat_14
+
+#ifndef HAPANEL_USE_SDL
+#define HAPANEL_USE_SDL 0
+#endif
+
+#ifndef HAPANEL_USE_DRM
+#define HAPANEL_USE_DRM 0
+#endif
+
+#ifndef HAPANEL_USE_DRM_EGL
+#define HAPANEL_USE_DRM_EGL 0
+#endif
+
+#define LV_USE_SDL HAPANEL_USE_SDL
+#if LV_USE_SDL
+#define LV_SDL_INCLUDE_PATH "SDL2/SDL.h"
+#define LV_SDL_RENDER_MODE LV_DISPLAY_RENDER_MODE_DIRECT
+#define LV_SDL_BUF_COUNT 1
+#define LV_SDL_ACCELERATED 1
+#define LV_SDL_FULLSCREEN 0
+#define LV_SDL_DIRECT_EXIT 0
+#endif
+
+#define LV_USE_LINUX_DRM HAPANEL_USE_DRM
+#if LV_USE_LINUX_DRM
+#define LV_LINUX_DRM_AUTO_BACKEND 0
+#if HAPANEL_USE_DRM_EGL
+#define LV_LINUX_DRM_BACKEND LV_LINUX_DRM_BACKEND_EGL
+#define LV_USE_OPENGLES 1
+#else
+#define LV_LINUX_DRM_BACKEND LV_LINUX_DRM_BACKEND_FBDEV
+#define LV_USE_OPENGLES 0
+#endif
+#else
+#define LV_USE_OPENGLES 0
+#endif
+
+/* Direct event-driven libinput in backend_drm.c replaces LVGL's polling pthread. */
+#define LV_USE_LIBINPUT 0
+
+#define LV_BUILD_EXAMPLES 0
+#define LV_BUILD_DEMOS 0
+
+#endif /* LV_CONF_H */

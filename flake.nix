@@ -37,11 +37,51 @@
         system:
         let
           pkgs = pkgsFor system;
+          lvglHeadless = pkgs.callPackage ./nix/lvgl.nix { mode = "headless"; };
+          lvglDesktop = pkgs.callPackage ./nix/lvgl.nix { mode = "desktop"; };
+          lvglKiosk = pkgs.callPackage ./nix/lvgl.nix { mode = "kiosk"; };
+          lvglKioskEGL = pkgs.callPackage ./nix/lvgl.nix { mode = "kiosk-egl"; };
+          headlessGo = pkgs.callPackage ./nix/go-package.nix {
+            lvgl = lvglHeadless;
+            mode = "headless";
+          };
+          desktopGo = pkgs.callPackage ./nix/go-package.nix {
+            lvgl = lvglDesktop;
+            mode = "desktop";
+          };
+          hapanelGo = pkgs.callPackage ./nix/go-package.nix {
+            lvgl = lvglKiosk;
+            mode = "kiosk";
+          };
+          hapanelGoEGL = pkgs.callPackage ./nix/go-package.nix {
+            lvgl = lvglKioskEGL;
+            mode = "kiosk-egl";
+          };
+          debArch = if system == "aarch64-linux" then "arm64" else "amd64";
+          debGo = pkgs.runCommand "hapanel-deb-${debArch}" { nativeBuildInputs = [ pkgs.nfpm ]; } ''
+            mkdir -p work/contrib
+            cp ${hapanelGo}/bin/hapanel work/hapanel
+            cp ${./contrib/hapanel.service} work/contrib/hapanel.service
+            cp ${./contrib/99-hapanel-backlight.rules} work/contrib/99-hapanel-backlight.rules
+            cp ${./contrib/config.toml.example} work/contrib/config.toml.example
+            cp ${./nfpm.yaml} work/nfpm.yaml
+            cd work
+            ARCH=${debArch} nfpm package --packager deb --target $out
+          '';
         in
         {
           default = pkgs.hapanel;
           hapanel = pkgs.hapanel;
           desktop = pkgs.hapanel-desktop;
+          lvgl-headless = lvglHeadless;
+          lvgl-desktop = lvglDesktop;
+          lvgl-kiosk = lvglKiosk;
+          lvgl-kiosk-egl = lvglKioskEGL;
+          headless-go = headlessGo;
+          desktop-go = desktopGo;
+          hapanel-go = hapanelGo;
+          hapanel-go-egl = hapanelGoEGL;
+          deb-go = debGo;
         }
       );
 
@@ -76,6 +116,19 @@
               (pkgs.python3.withPackages (p: [ p.fonttools ]))
             ];
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath desktopLibs;
+          };
+
+          go = pkgs.mkShell {
+            packages = [
+              pkgs.go
+              pkgs.pkg-config
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.nfpm
+              pkgs.clang-tools
+              pkgs.nixfmt
+              self.packages.${system}.lvgl-headless
+            ];
           };
         }
       );

@@ -1,0 +1,33 @@
+name: hapanel
+arch: ${ARCH:-amd64}
+platform: linux
+version: 0.1.0
+section: utils
+priority: optional
+maintainer: saanuregh
+homepage: https://github.com/saanuregh/hapanel
+description: Native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL)
+license: MIT
+depends:
+  - libdrm2
+  - libinput10
+  - libfreetype6
+  - libudev1
+contents:
+  - src: ./hapanel
+    dst: /usr/local/bin/hapanel
+    file_info:
+      mode: 0755
+  - src: ./contrib/hapanel.service
+    dst: /etc/systemd/system/hapanel.service
+    file_info:
+      mode: 0644
+  - src: ./contrib/99-hapanel-backlight.rules
+    dst: /etc/udev/rules.d/99-hapanel-backlight.rules
+    file_info:
+      mode: 0644
+  - src: ./contrib/config.toml.example
+    dst: /etc/hapanel/config.toml
+    type: config|noreplace
+    file_info:
+      mode: 0644
