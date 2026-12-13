@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
 
 	"github.com/saanuregh/hapanel/internal/config"
@@ -127,24 +128,25 @@ func run(cfg config.Config, token string) error {
 	ctrl := view.NewController(panel, cmds, opts...)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	var wg sync.WaitGroup
+	// Defers run LIFO: cancel context -> wait for ha.Run -> panel.Close() (deferred above).
+	defer wg.Wait()
 	defer cancel()
 
-	// Wake the UI poll loop immediately on signal cancellation.
+	wg.Add(1)
 	go func() {
-		<-ctx.Done()
-		panel.Mailbox().Post(func() {})
-	}()
-
-	go ha.Run(ctx, ha.ClientConfig{
-		URL:       cfg.WSURL,
-		Token:     token,
-		Dashboard: cfg.Dashboard,
-		Timing:    ha.DefaultTiming(),
-	}, cmds, func(u ha.Update) {
-		panel.Mailbox().Post(func() {
-			ctrl.Apply(u)
+		defer wg.Done()
+		ha.Run(ctx, ha.ClientConfig{
+			URL:       cfg.WSURL,
+			Token:     token,
+			Dashboard: cfg.Dashboard,
+			Timing:    ha.DefaultTiming(),
+		}, cmds, func(u ha.Update) {
+			panel.Mailbox().Post(func() {
+				ctrl.Apply(u)
+			})
 		})
-	})
+	}()
 
 	sys.Notify("READY=1")
 	return panel.RunLoop(ctx, ctrl)

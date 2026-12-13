@@ -55,17 +55,6 @@
         system:
         let
           pkgs = pkgsFor system;
-          debArch = if system == "aarch64-linux" then "arm64" else "amd64";
-          deb = pkgs.runCommand "hapanel-deb-${debArch}" { nativeBuildInputs = [ pkgs.nfpm ]; } ''
-            mkdir -p work/contrib
-            cp ${pkgs.hapanel}/bin/hapanel work/hapanel
-            cp ${./contrib/hapanel.service} work/contrib/hapanel.service
-            cp ${./contrib/99-hapanel-backlight.rules} work/contrib/99-hapanel-backlight.rules
-            cp ${./contrib/config.toml.example} work/contrib/config.toml.example
-            cp ${./nfpm.yaml} work/nfpm.yaml
-            cd work
-            ARCH=${debArch} nfpm package --packager deb --target $out
-          '';
         in
         {
           default = pkgs.hapanel;
@@ -73,7 +62,6 @@
           hapanel-egl = pkgs.hapanel-egl;
           desktop = pkgs.hapanel-desktop;
           headless = pkgs.hapanel-headless;
-          inherit deb;
           lvgl-headless = pkgs.lvgl-headless;
           lvgl-desktop = pkgs.lvgl-desktop;
           lvgl-kiosk = pkgs.lvgl-kiosk;
@@ -199,7 +187,6 @@
           hapanel-egl = pkgs.hapanel-egl;
           desktop = pkgs.hapanel-desktop;
           headless = pkgs.hapanel-headless;
-          deb = self.packages.${system}.deb;
           fmt = pkgs.runCommand "hapanel-fmt" { } ''
             export RUFF_CACHE_DIR="$TMPDIR/ruff-cache"
             cp -r ${self} "$TMPDIR/src"

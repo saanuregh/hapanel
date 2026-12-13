@@ -368,6 +368,7 @@ func (c *Controller) HandleEvent(ev Event) {
 	case EventSheetClosed:
 		c.touched(now)
 		c.OpenSheet = nil
+		c.renderer.SetSheet(false, SheetView{})
 	case EventSheetToggle:
 		c.touched(now)
 		c.sheetCall("toggle", map[string]any{})

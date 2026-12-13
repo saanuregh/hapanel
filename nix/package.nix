@@ -53,9 +53,14 @@ buildGoModule {
     else
       [ "cmd/hapanel" ];
 
-  # Run full Go + LVGL headless test suite on the headless check build;
+  # Run the full Go + LVGL headless test suite on the headless check build;
   # skip Cgo tests on DRM/SDL kiosk builds where no display exists in the sandbox.
   doCheck = mode == "headless";
+  checkPhase = lib.optionalString (mode == "headless") ''
+    runHook preCheck
+    go test -race ./...
+    runHook postCheck
+  '';
 
   # LVGL's EGL DRM driver loads libEGL.so.1 / libGLESv2.so.2 via dlopen at runtime.
   postFixup = lib.optionalString isEGL ''

@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define MOTION_REG_CAP 64
 #define CLOCK_REG_CAP  32
 
 static struct {
@@ -13,8 +12,6 @@ static struct {
     int ev_count;
 
     float motion_t;
-    lv_obj_t *motion_objs[MOTION_REG_CAP];
-    int motion_count;
 
     int hour;
     int minute;
@@ -103,39 +100,8 @@ float ui_motion_t(void) {
     return g_ev.motion_t;
 }
 
-static void motion_obj_delete_cb(lv_event_t *e) {
-    ui_motion_unregister(lv_event_get_target_obj(e));
-}
-
-void ui_motion_register(lv_obj_t *obj) {
-    if (!obj || g_ev.motion_count >= MOTION_REG_CAP) {
-        return;
-    }
-    for (int i = 0; i < g_ev.motion_count; i++) {
-        if (g_ev.motion_objs[i] == obj) {
-            return;
-        }
-    }
-    g_ev.motion_objs[g_ev.motion_count++] = obj;
-    lv_obj_add_event_cb(obj, motion_obj_delete_cb, LV_EVENT_DELETE, NULL);
-}
-
-void ui_motion_unregister(lv_obj_t *obj) {
-    for (int i = 0; i < g_ev.motion_count; i++) {
-        if (g_ev.motion_objs[i] == obj) {
-            g_ev.motion_objs[i] = g_ev.motion_objs[--g_ev.motion_count];
-            return;
-        }
-    }
-}
-
 void ui_motion_advance(float dt) {
     g_ev.motion_t += dt;
-    for (int i = 0; i < g_ev.motion_count; i++) {
-        if (g_ev.motion_objs[i]) {
-            lv_obj_invalidate(g_ev.motion_objs[i]);
-        }
-    }
 }
 
 void ui_clock_current(int *hour, int *minute, int *second) {

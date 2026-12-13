@@ -4,7 +4,7 @@ package graph
 
 import "math"
 
-// f64Epsilon matches Rust's f64::EPSILON (2^-52).
+// f64Epsilon is IEEE 754 float64 machine epsilon (2^-52).
 const f64Epsilon = 2.220446049250313e-16
 
 // Point is a timestamped numeric sample.

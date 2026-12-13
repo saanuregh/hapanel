@@ -180,7 +180,7 @@ func FetchArt(ctx context.Context, base ArtBase, path string) ([]byte, error) {
 }
 
 func isSafeArtPath(path string) bool {
-	if !strings.HasPrefix(path, "/") {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		return false
 	}
 	for _, r := range path {

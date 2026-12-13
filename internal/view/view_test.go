@@ -322,6 +322,9 @@ func TestSheetsAndControlsAndSensorTap(t *testing.T) {
 	}
 
 	h.c.HandleEvent(Event{Kind: EventSheetClosed})
+	if h.r.sheetOpen {
+		t.Fatalf("EventSheetClosed should clear renderer sheetOpen")
+	}
 	h.c.HandleEvent(Event{Kind: EventSheetToggle})
 	if len(h.drainCmds()) != 0 {
 		t.Fatalf("closed sheet should not send commands")

@@ -57,6 +57,16 @@ func (a *cArena) free() {
 	a.ptrs = nil
 }
 
+func allocSlice[T any](a *cArena, n int) (*T, []T) {
+	if n <= 0 {
+		return nil, nil
+	}
+	var zero T
+	raw := a.alloc(C.size_t(n) * C.size_t(unsafe.Sizeof(zero)))
+	ptr := (*T)(raw)
+	return ptr, unsafe.Slice(ptr, n)
+}
+
 func marshalCurve(a *cArena, c graph.Curve) C.ui_curve_t {
 	out := C.ui_curve_t{
 		start_x: C.float(c.StartX),
@@ -65,8 +75,7 @@ func marshalCurve(a *cArena, c graph.Curve) C.ui_curve_t {
 	if len(c.Segs) == 0 {
 		return out
 	}
-	raw := a.alloc(C.size_t(len(c.Segs)) * C.size_t(unsafe.Sizeof(C.ui_cubic_seg_t{})))
-	segs := unsafe.Slice((*C.ui_cubic_seg_t)(raw), len(c.Segs))
+	ptr, segs := allocSlice[C.ui_cubic_seg_t](a, len(c.Segs))
 	for i, s := range c.Segs {
 		segs[i] = C.ui_cubic_seg_t{
 			c1x: C.float(s.C1X),
@@ -77,17 +86,13 @@ func marshalCurve(a *cArena, c graph.Curve) C.ui_curve_t {
 			y:   C.float(s.Y),
 		}
 	}
-	out.segs = (*C.ui_cubic_seg_t)(raw)
+	out.segs = ptr
 	out.seg_count = C.int32_t(len(c.Segs))
 	return out
 }
 
 func marshalGraphLabels(a *cArena, labels []look.GraphLabel) (*C.ui_graph_label_t, C.int32_t) {
-	if len(labels) == 0 {
-		return nil, 0
-	}
-	raw := a.alloc(C.size_t(len(labels)) * C.size_t(unsafe.Sizeof(C.ui_graph_label_t{})))
-	dst := unsafe.Slice((*C.ui_graph_label_t)(raw), len(labels))
+	ptr, dst := allocSlice[C.ui_graph_label_t](a, len(labels))
 	for i, l := range labels {
 		dst[i] = C.ui_graph_label_t{
 			x:    C.float(l.X),
@@ -95,7 +100,7 @@ func marshalGraphLabels(a *cArena, labels []look.GraphLabel) (*C.ui_graph_label_
 			text: a.str(l.Text),
 		}
 	}
-	return (*C.ui_graph_label_t)(raw), C.int32_t(len(labels))
+	return ptr, C.int32_t(len(labels))
 }
 
 func marshalTile(a *cArena, t view.TileView) C.ui_tile_t {
@@ -121,15 +126,11 @@ func marshalTile(a *cArena, t view.TileView) C.ui_tile_t {
 }
 
 func marshalTiles(a *cArena, tiles []view.TileView) (*C.ui_tile_t, C.int32_t) {
-	if len(tiles) == 0 {
-		return nil, 0
-	}
-	raw := a.alloc(C.size_t(len(tiles)) * C.size_t(unsafe.Sizeof(C.ui_tile_t{})))
-	dst := unsafe.Slice((*C.ui_tile_t)(raw), len(tiles))
+	ptr, dst := allocSlice[C.ui_tile_t](a, len(tiles))
 	for i, t := range tiles {
 		dst[i] = marshalTile(a, t)
 	}
-	return (*C.ui_tile_t)(raw), C.int32_t(len(tiles))
+	return ptr, C.int32_t(len(tiles))
 }
 
 func marshalWeather(a *cArena, w view.WeatherView) C.ui_weather_t {
@@ -157,11 +158,7 @@ func marshalWeather(a *cArena, w view.WeatherView) C.ui_weather_t {
 }
 
 func marshalSegments(a *cArena, segs []view.SegmentView) (*C.ui_segment_t, C.int32_t) {
-	if len(segs) == 0 {
-		return nil, 0
-	}
-	raw := a.alloc(C.size_t(len(segs)) * C.size_t(unsafe.Sizeof(C.ui_segment_t{})))
-	dst := unsafe.Slice((*C.ui_segment_t)(raw), len(segs))
+	ptr, dst := allocSlice[C.ui_segment_t](a, len(segs))
 	for i, s := range segs {
 		dst[i] = C.ui_segment_t{
 			entity:   a.str(s.Entity),
@@ -173,15 +170,11 @@ func marshalSegments(a *cArena, segs []view.SegmentView) (*C.ui_segment_t, C.int
 			color:    C.ui_rgb_t(s.Color),
 		}
 	}
-	return (*C.ui_segment_t)(raw), C.int32_t(len(segs))
+	return ptr, C.int32_t(len(segs))
 }
 
 func marshalEventRows(a *cArena, rows []view.EventRowView) (*C.ui_event_row_t, C.int32_t) {
-	if len(rows) == 0 {
-		return nil, 0
-	}
-	raw := a.alloc(C.size_t(len(rows)) * C.size_t(unsafe.Sizeof(C.ui_event_row_t{})))
-	dst := unsafe.Slice((*C.ui_event_row_t)(raw), len(rows))
+	ptr, dst := allocSlice[C.ui_event_row_t](a, len(rows))
 	for i, r := range rows {
 		dst[i] = C.ui_event_row_t{
 			summary: a.str(r.Summary),
@@ -189,34 +182,24 @@ func marshalEventRows(a *cArena, rows []view.EventRowView) (*C.ui_event_row_t, C
 			color:   C.ui_rgb_t(r.Color),
 		}
 	}
-	return (*C.ui_event_row_t)(raw), C.int32_t(len(rows))
+	return ptr, C.int32_t(len(rows))
 }
 
 func marshalCalendar(a *cArena, cal view.CalendarView) C.ui_calendar_t {
-	var cDays *C.ui_day_cell_t
-	if len(cal.Days) > 0 {
-		raw := a.alloc(C.size_t(len(cal.Days)) * C.size_t(unsafe.Sizeof(C.ui_day_cell_t{})))
-		dst := unsafe.Slice((*C.ui_day_cell_t)(raw), len(cal.Days))
-		for i, d := range cal.Days {
-			var cDots *C.ui_rgb_t
-			if len(d.Dots) > 0 {
-				dRaw := a.alloc(C.size_t(len(d.Dots)) * C.size_t(unsafe.Sizeof(C.ui_rgb_t(0))))
-				dDst := unsafe.Slice((*C.ui_rgb_t)(dRaw), len(d.Dots))
-				for j, col := range d.Dots {
-					dDst[j] = C.ui_rgb_t(col)
-				}
-				cDots = (*C.ui_rgb_t)(dRaw)
-			}
-			dst[i] = C.ui_day_cell_t{
-				number:    a.str(d.Number),
-				in_month:  C.bool(d.InMonth),
-				today:     C.bool(d.Today),
-				selected:  C.bool(d.Selected),
-				dots:      cDots,
-				dot_count: C.int32_t(len(d.Dots)),
-			}
+	cDays, dst := allocSlice[C.ui_day_cell_t](a, len(cal.Days))
+	for i, d := range cal.Days {
+		cDots, dDst := allocSlice[C.ui_rgb_t](a, len(d.Dots))
+		for j, col := range d.Dots {
+			dDst[j] = C.ui_rgb_t(col)
 		}
-		cDays = (*C.ui_day_cell_t)(raw)
+		dst[i] = C.ui_day_cell_t{
+			number:    a.str(d.Number),
+			in_month:  C.bool(d.InMonth),
+			today:     C.bool(d.Today),
+			selected:  C.bool(d.Selected),
+			dots:      cDots,
+			dot_count: C.int32_t(len(d.Dots)),
+		}
 	}
 	ev, evn := marshalEventRows(a, cal.Events)
 	up, upn := marshalEventRows(a, cal.Upcoming)
@@ -233,20 +216,15 @@ func marshalCalendar(a *cArena, cal view.CalendarView) C.ui_calendar_t {
 }
 
 func marshalTodo(a *cArena, td view.TodoView) C.ui_todo_t {
-	var cItems *C.ui_todo_row_t
-	if len(td.Items) > 0 {
-		raw := a.alloc(C.size_t(len(td.Items)) * C.size_t(unsafe.Sizeof(C.ui_todo_row_t{})))
-		dst := unsafe.Slice((*C.ui_todo_row_t)(raw), len(td.Items))
-		for i, it := range td.Items {
-			dst[i] = C.ui_todo_row_t{
-				uid:     a.str(it.UID),
-				summary: a.str(it.Summary),
-				due:     a.str(it.Due),
-				late:    C.bool(it.Late),
-				ticked:  C.bool(it.Ticked),
-			}
+	cItems, dst := allocSlice[C.ui_todo_row_t](a, len(td.Items))
+	for i, it := range td.Items {
+		dst[i] = C.ui_todo_row_t{
+			uid:     a.str(it.UID),
+			summary: a.str(it.Summary),
+			due:     a.str(it.Due),
+			late:    C.bool(it.Late),
+			ticked:  C.bool(it.Ticked),
 		}
-		cItems = (*C.ui_todo_row_t)(raw)
 	}
 	return C.ui_todo_t{
 		title:      a.str(td.Title),
@@ -328,29 +306,15 @@ func marshalPage(a *cArena, p view.PageView) C.ui_page_t {
 		title:  a.str(p.Title),
 		moving: C.bool(p.Moving),
 	}
-	if len(p.Sections) == 0 {
-		return out
-	}
-	sRaw := a.alloc(C.size_t(len(p.Sections)) * C.size_t(unsafe.Sizeof(C.ui_section_t{})))
-	sDst := unsafe.Slice((*C.ui_section_t)(sRaw), len(p.Sections))
+	sPtr, sDst := allocSlice[C.ui_section_t](a, len(p.Sections))
 	for si, sec := range p.Sections {
-		var rPtr *C.ui_row_t
-		if len(sec.Rows) > 0 {
-			rRaw := a.alloc(C.size_t(len(sec.Rows)) * C.size_t(unsafe.Sizeof(C.ui_row_t{})))
-			rDst := unsafe.Slice((*C.ui_row_t)(rRaw), len(sec.Rows))
-			for ri, row := range sec.Rows {
-				var cPtr *C.ui_card_t
-				if len(row.Cells) > 0 {
-					cRaw := a.alloc(C.size_t(len(row.Cells)) * C.size_t(unsafe.Sizeof(C.ui_card_t{})))
-					cDst := unsafe.Slice((*C.ui_card_t)(cRaw), len(row.Cells))
-					for ci, cell := range row.Cells {
-						cDst[ci] = marshalCard(a, cell)
-					}
-					cPtr = (*C.ui_card_t)(cRaw)
-				}
-				rDst[ri] = C.ui_row_t{cells: cPtr, cell_count: C.int32_t(len(row.Cells))}
+		rPtr, rDst := allocSlice[C.ui_row_t](a, len(sec.Rows))
+		for ri, row := range sec.Rows {
+			cPtr, cDst := allocSlice[C.ui_card_t](a, len(row.Cells))
+			for ci, cell := range row.Cells {
+				cDst[ci] = marshalCard(a, cell)
 			}
-			rPtr = (*C.ui_row_t)(rRaw)
+			rDst[ri] = C.ui_row_t{cells: cPtr, cell_count: C.int32_t(len(row.Cells))}
 		}
 		sDst[si] = C.ui_section_t{
 			title:       a.str(sec.Title),
@@ -360,7 +324,7 @@ func marshalPage(a *cArena, p view.PageView) C.ui_page_t {
 			row_count:   C.int32_t(len(sec.Rows)),
 		}
 	}
-	out.sections = (*C.ui_section_t)(sRaw)
+	out.sections = sPtr
 	out.section_count = C.int32_t(len(p.Sections))
 	return out
 }
@@ -368,85 +332,55 @@ func marshalPage(a *cArena, p view.PageView) C.ui_page_t {
 func marshalSheet(a *cArena, s view.SheetView) C.ui_sheet_t {
 	gt, gtn := marshalGraphLabels(a, s.GraphTimes)
 
-	var cPresets **C.char
-	if len(s.Presets) > 0 {
-		pRaw := a.alloc(C.size_t(len(s.Presets)) * C.size_t(unsafe.Sizeof((*C.char)(nil))))
-		pDst := unsafe.Slice((**C.char)(pRaw), len(s.Presets))
-		for i, p := range s.Presets {
-			pDst[i] = a.str(p)
-		}
-		cPresets = (**C.char)(pRaw)
+	cPresets, pDst := allocSlice[*C.char](a, len(s.Presets))
+	for i, p := range s.Presets {
+		pDst[i] = a.str(p)
 	}
 
-	var cSwatches *C.ui_rgb_t
-	if len(s.Swatches) > 0 {
-		swRaw := a.alloc(C.size_t(len(s.Swatches)) * C.size_t(unsafe.Sizeof(C.ui_rgb_t(0))))
-		swDst := unsafe.Slice((*C.ui_rgb_t)(swRaw), len(s.Swatches))
-		for i, sw := range s.Swatches {
-			swDst[i] = C.ui_rgb_t(sw)
-		}
-		cSwatches = (*C.ui_rgb_t)(swRaw)
+	cSwatches, swDst := allocSlice[C.ui_rgb_t](a, len(s.Swatches))
+	for i, sw := range s.Swatches {
+		swDst[i] = C.ui_rgb_t(sw)
 	}
 
-	var cTimeline *C.ui_segment_t
-	if len(s.Timeline) > 0 {
-		tlRaw := a.alloc(C.size_t(len(s.Timeline)) * C.size_t(unsafe.Sizeof(C.ui_segment_t{})))
-		tlDst := unsafe.Slice((*C.ui_segment_t)(tlRaw), len(s.Timeline))
-		for i, seg := range s.Timeline {
-			tlDst[i] = C.ui_segment_t{
-				name:     a.str(seg.Name),
-				start:    C.float(seg.Start),
-				fraction: C.float(seg.Fraction),
-				color:    C.ui_rgb_t(seg.Color),
-			}
+	cTimeline, tlDst := allocSlice[C.ui_segment_t](a, len(s.Timeline))
+	for i, seg := range s.Timeline {
+		tlDst[i] = C.ui_segment_t{
+			name:     a.str(seg.Name),
+			start:    C.float(seg.Start),
+			fraction: C.float(seg.Fraction),
+			color:    C.ui_rgb_t(seg.Color),
 		}
-		cTimeline = (*C.ui_segment_t)(tlRaw)
 	}
 
-	var cDetails *C.ui_stat_row_t
-	if len(s.Details) > 0 {
-		dRaw := a.alloc(C.size_t(len(s.Details)) * C.size_t(unsafe.Sizeof(C.ui_stat_row_t{})))
-		dDst := unsafe.Slice((*C.ui_stat_row_t)(dRaw), len(s.Details))
-		for i, d := range s.Details {
-			dDst[i] = C.ui_stat_row_t{label: a.str(d.Label), value: a.str(d.Value)}
-		}
-		cDetails = (*C.ui_stat_row_t)(dRaw)
+	cDetails, dDst := allocSlice[C.ui_stat_row_t](a, len(s.Details))
+	for i, d := range s.Details {
+		dDst[i] = C.ui_stat_row_t{label: a.str(d.Label), value: a.str(d.Value)}
 	}
 
-	var cHourly *C.ui_hour_t
-	if len(s.Hourly) > 0 {
-		hRaw := a.alloc(C.size_t(len(s.Hourly)) * C.size_t(unsafe.Sizeof(C.ui_hour_t{})))
-		hDst := unsafe.Slice((*C.ui_hour_t)(hRaw), len(s.Hourly))
-		for i, h := range s.Hourly {
-			hDst[i] = C.ui_hour_t{
-				time:        a.str(h.Time),
-				icon:        a.str(h.Icon),
-				icon_color:  C.ui_rgb_t(h.IconColor),
-				temperature: a.str(h.Temperature),
-				rain_chance: C.float(h.RainChance),
-			}
+	cHourly, hDst := allocSlice[C.ui_hour_t](a, len(s.Hourly))
+	for i, h := range s.Hourly {
+		hDst[i] = C.ui_hour_t{
+			time:        a.str(h.Time),
+			icon:        a.str(h.Icon),
+			icon_color:  C.ui_rgb_t(h.IconColor),
+			temperature: a.str(h.Temperature),
+			rain_chance: C.float(h.RainChance),
 		}
-		cHourly = (*C.ui_hour_t)(hRaw)
 	}
 
-	var cDaily *C.ui_day_t
-	if len(s.Daily) > 0 {
-		dyRaw := a.alloc(C.size_t(len(s.Daily)) * C.size_t(unsafe.Sizeof(C.ui_day_t{})))
-		dyDst := unsafe.Slice((*C.ui_day_t)(dyRaw), len(s.Daily))
-		for i, d := range s.Daily {
-			dyDst[i] = C.ui_day_t{
-				label:       a.str(d.Label),
-				icon:        a.str(d.Icon),
-				icon_color:  C.ui_rgb_t(d.IconColor),
-				high:        a.str(d.High),
-				low:         a.str(d.Low),
-				from:        C.float(d.From),
-				to:          C.float(d.To),
-				rain:        a.str(d.Rain),
-				rain_chance: C.float(d.RainChance),
-			}
+	cDaily, dyDst := allocSlice[C.ui_day_t](a, len(s.Daily))
+	for i, d := range s.Daily {
+		dyDst[i] = C.ui_day_t{
+			label:       a.str(d.Label),
+			icon:        a.str(d.Icon),
+			icon_color:  C.ui_rgb_t(d.IconColor),
+			high:        a.str(d.High),
+			low:         a.str(d.Low),
+			from:        C.float(d.From),
+			to:          C.float(d.To),
+			rain:        a.str(d.Rain),
+			rain_chance: C.float(d.RainChance),
 		}
-		cDaily = (*C.ui_day_t)(dyRaw)
 	}
 
 	return C.ui_sheet_t{

@@ -158,6 +158,14 @@ static void process_libinput_events(void) {
             }
             break;
         }
+        case LIBINPUT_EVENT_TOUCH_CANCEL: {
+            if (g_drm.touch_slot >= 0 || g_drm.pressed) {
+                g_drm.touch_slot = -1;
+                g_drm.pressed = false;
+                notify = true;
+            }
+            break;
+        }
         case LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE: {
             struct libinput_event_pointer *pev = libinput_event_get_pointer_event(ev);
             g_drm.x = clamp_i32((int32_t)libinput_event_pointer_get_absolute_x_transformed(pev, (uint32_t)g_drm.width), 0, g_drm.width - 1);

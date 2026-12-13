@@ -9,8 +9,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#define FONT_CACHE_CAP 64
-
 typedef struct {
     bool is_icon;
     uint32_t px;
@@ -26,8 +24,9 @@ static struct {
     char inter_path[64];
     char icons_path[64];
     ui_fonts_t fonts;
-    font_cache_entry_t cache[FONT_CACHE_CAP];
+    font_cache_entry_t *cache;
     int cache_count;
+    int cache_cap;
 } g_theme = {
     .inter_fd = -1,
     .icons_fd = -1,
@@ -94,26 +93,23 @@ static lv_font_t *get_cached_font(bool is_icon, float logical_px, int32_t weight
     if (!f) {
         return NULL;
     }
-    if (g_theme.cache_count < FONT_CACHE_CAP) {
-        g_theme.cache[g_theme.cache_count++] = (font_cache_entry_t){
-            .is_icon = is_icon,
-            .px = px,
-            .weight = weight,
-            .font = f,
-        };
-    } else {
-        /* Replace last dynamic slot (keep early core fonts intact). */
-        int slot = FONT_CACHE_CAP - 1;
-        if (g_theme.cache[slot].font) {
-            lv_freetype_font_delete(g_theme.cache[slot].font);
+    if (g_theme.cache_count >= g_theme.cache_cap) {
+        int new_cap = g_theme.cache_cap > 0 ? g_theme.cache_cap * 2 : 32;
+        font_cache_entry_t *grown = (font_cache_entry_t *)realloc(
+            g_theme.cache, (size_t)new_cap * sizeof(font_cache_entry_t));
+        if (!grown) {
+            lv_freetype_font_delete(f);
+            return NULL;
         }
-        g_theme.cache[slot] = (font_cache_entry_t){
-            .is_icon = is_icon,
-            .px = px,
-            .weight = weight,
-            .font = f,
-        };
+        g_theme.cache = grown;
+        g_theme.cache_cap = new_cap;
     }
+    g_theme.cache[g_theme.cache_count++] = (font_cache_entry_t){
+        .is_icon = is_icon,
+        .px = px,
+        .weight = weight,
+        .font = f,
+    };
     return f;
 }
 
@@ -179,7 +175,10 @@ void ui_theme_destroy(void) {
             g_theme.cache[i].font = NULL;
         }
     }
+    free(g_theme.cache);
+    g_theme.cache = NULL;
     g_theme.cache_count = 0;
+    g_theme.cache_cap = 0;
     memset(&g_theme.fonts, 0, sizeof(g_theme.fonts));
 
     if (g_theme.inter_fd >= 0) {

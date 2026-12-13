@@ -12,8 +12,8 @@ HEAD) into OUT/before and this checkout into OUT/after, then compares them. `com
 pictures differ and writes each changed pair side by side, at half size, into AFTER/../pairs.
 
 The panel reads the time as fixture.NOW (SCREENSHOT_NOW), in UTC, so the same code draws the same
-pixels on every run. A ref whose screenshot.rs predates SCREENSHOT_NOW cannot be compared. Both
-sides build with this checkout's dev shell, so the ref keeps its own code and Cargo.lock but not
+pixels on every run. A ref whose cmd/screenshot predates SCREENSHOT_NOW cannot be compared. Both
+sides build with this checkout's dev shell, so the ref keeps its own code and go.sum but not
 its toolchain.
 """
 
@@ -34,7 +34,7 @@ import fixture
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
-# Each screen: its file name and the arguments screenshot.rs takes after `<dir> <out.png>`.
+# Each screen: its file name and the arguments cmd/screenshot takes after `<dir> <out.png>`.
 SCREENS = [
     ("home", []),
     ("media", ["page:1"]),

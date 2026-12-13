@@ -35,10 +35,11 @@ func BackendName() string {
 // Mailbox delivers thread-safe UI closures from background goroutines to the
 // OS-locked LVGL thread using a Linux eventfd wake handle.
 type Mailbox struct {
-	fd   int
-	mu   sync.Mutex
-	fns  []func()
-	wake func()
+	fd     int
+	mu     sync.Mutex
+	fns    []func()
+	wake   func()
+	closed bool
 }
 
 // NewMailbox creates a non-blocking CLOEXEC eventfd-backed mailbox.
@@ -64,11 +65,13 @@ func (m *Mailbox) Post(fn func()) {
 		return
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
 	m.fns = append(m.fns, fn)
-	wake := m.wake
-	m.mu.Unlock()
-	if wake != nil {
-		wake()
+	if m.wake != nil {
+		m.wake()
 	}
 }
 
@@ -161,6 +164,7 @@ func (p *Panel) Close() {
 	}
 	p.closed = true
 	p.mailbox.mu.Lock()
+	p.mailbox.closed = true
 	p.mailbox.wake = nil
 	p.mailbox.mu.Unlock()
 	C.hapanel_ui_destroy()
@@ -194,12 +198,7 @@ func (p *Panel) SetStatsEnabled(enabled bool) {
 func (p *Panel) SetStats(tiles []view.StatTileView) {
 	var a cArena
 	defer a.free()
-	if len(tiles) == 0 {
-		C.hapanel_ui_set_stats(nil, 0)
-		return
-	}
-	raw := a.alloc(C.size_t(len(tiles)) * C.size_t(unsafe.Sizeof(C.ui_stat_tile_t{})))
-	dst := unsafe.Slice((*C.ui_stat_tile_t)(raw), len(tiles))
+	ptr, dst := allocSlice[C.ui_stat_tile_t](&a, len(tiles))
 	for i, t := range tiles {
 		dst[i] = C.ui_stat_tile_t{
 			label: a.str(t.Label),
@@ -208,21 +207,17 @@ func (p *Panel) SetStats(tiles []view.StatTileView) {
 			tone:  C.ui_stat_tone_t(t.Tone),
 		}
 	}
-	C.hapanel_ui_set_stats((*C.ui_stat_tile_t)(raw), C.int(len(tiles)))
+	C.hapanel_ui_set_stats(ptr, C.int(len(tiles)))
 }
 
 func (p *Panel) SetLayout(pages []view.PageView) {
 	var a cArena
 	defer a.free()
-	layout := C.ui_layout_t{page_count: C.int32_t(len(pages))}
-	if len(pages) > 0 {
-		raw := a.alloc(C.size_t(len(pages)) * C.size_t(unsafe.Sizeof(C.ui_page_t{})))
-		dst := unsafe.Slice((*C.ui_page_t)(raw), len(pages))
-		for i, pg := range pages {
-			dst[i] = marshalPage(&a, pg)
-		}
-		layout.pages = (*C.ui_page_t)(raw)
+	ptr, dst := allocSlice[C.ui_page_t](&a, len(pages))
+	for i, pg := range pages {
+		dst[i] = marshalPage(&a, pg)
 	}
+	layout := C.ui_layout_t{pages: ptr, page_count: C.int32_t(len(pages))}
 	C.hapanel_ui_set_layout(&layout)
 }
 
@@ -297,7 +292,7 @@ func (p *Panel) RunLoop(ctx context.Context, ctrl *view.Controller) error {
 	defer runtime.UnlockOSThread()
 
 	stopWake := context.AfterFunc(ctx, func() {
-		C.hapanel_ui_wake()
+		p.mailbox.Post(func() {})
 	})
 	defer stopWake()
 
@@ -326,9 +321,10 @@ func (p *Panel) RunLoop(ctx context.Context, ctrl *view.Controller) error {
 			timeoutMS = int(waitMS)
 		}
 		if ctrl != nil {
-			rem := int(ctrl.NextTimeout(time.Now()).Milliseconds())
-			if rem < 0 {
-				rem = 0
+			d := ctrl.NextTimeout(time.Now())
+			rem := 0
+			if d > 0 {
+				rem = int((d + time.Millisecond - 1) / time.Millisecond)
 			}
 			if timeoutMS < 0 || rem < timeoutMS {
 				timeoutMS = rem

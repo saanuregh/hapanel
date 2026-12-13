@@ -30,8 +30,8 @@ computers.
   - Detail sheets for lights (brightness + color/Kelvin swatches), fans (speed + presets), switches,
     and 24-hour numeric/state history
 - **Zero-config kiosk ergonomics**:
-  - Single ~5.7 MB stripped binary with embedded Inter Variable + full Material Design Icons (7,430
-    `mdi:*` icons)
+  - Single self-contained binary (~12 MB stripped) with embedded Inter Variable + full Material Design
+    Icons (7,430 `mdi:*` icons)
   - Optional automatic screen brightness dimming at night while idle
   - Built-in host stats page (CPU, memory, temperature, Wi-Fi, uptime, auto-detected battery, RSS),
     opt-out via `--no-stats`
@@ -122,7 +122,8 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
    make MODE=kiosk build
    sudo install -m 755 build/kiosk/hapanel /usr/local/bin/hapanel
    ```
-   Or build a `.deb` package with `nix build .#deb` (uses `nfpm.yaml`).
+   Or build a native `.deb` package on Debian/Ubuntu/Raspberry Pi OS with `make MODE=kiosk deb`
+   (uses `nfpm.yaml` and requires `nfpm`).
 2. Create `/etc/hapanel/token` (`chmod 600`) and copy `contrib/config.toml.example` to
    `/etc/hapanel/config.toml`.
 3. Install `contrib/hapanel.service` to `/etc/systemd/system/hapanel.service` (and

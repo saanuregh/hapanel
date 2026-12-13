@@ -250,6 +250,8 @@ func TestRejectsUnknownTOMLFieldsRawTokenAndBadBrightness(t *testing.T) {
 
 	badArgSets := [][]string{
 		{"--url", "https://ha.local", "--token-file", "/t", "--day-brightness", "0"},
+		{"--url", "https://ha.local", "--token-file", "/t", "--day-brightness", "101"},
+		{"--url", "https://ha.local", "--token-file", "/t", "--night-brightness", "150"},
 		{"--url", "https://ha.local", "--token-file", "/t", "--day-brightness", "0.10"},
 		{"--url", "https://ha.local", "--token-file", "/t", "--day-brightness", "10", "--night-brightness", "20"},
 		{"--no-stats=true"},

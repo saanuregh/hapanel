@@ -9,7 +9,7 @@
 
 #include "ui.h"
 
-/* Theme colour tokens matching ui/theme.slint */
+/* Theme colour tokens (dark theme) */
 #define UI_COL_BACKGROUND   0x060709u
 #define UI_COL_TEXT         0xf3f4f7u
 #define UI_COL_MUTED        0xbcc3ceu
@@ -28,7 +28,7 @@
 #define UI_COL_RAIN_TEXT    0xa8d8ffu
 #define UI_COL_RAIN_BAR     0x5aa9ffu
 
-/* White wash opacities (0..255) matching ui/theme.slint */
+/* White wash opacities (0..255) */
 #define UI_OPA_WASH         0x06
 #define UI_OPA_GRID         0x0a
 #define UI_OPA_WELL         0x0c
@@ -126,8 +126,6 @@ void ui_push_hold_entity(const char *entity);
 void ui_push_card_action(int page, int section, int card, const char *name, const char *value);
 
 float ui_motion_t(void);
-void ui_motion_register(lv_obj_t *obj);
-void ui_motion_unregister(lv_obj_t *obj);
 
 void ui_clock_current(int *hour, int *minute, int *second);
 void ui_clock_register(lv_obj_t *clock_card);

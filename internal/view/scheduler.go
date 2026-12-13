@@ -23,11 +23,6 @@ type DueTimers struct {
 	Watchdog      bool
 }
 
-// Any reports whether at least one timer fired.
-func (d DueTimers) Any() bool {
-	return d.Clock || d.MediaProgress || d.Refresh || d.Stats || d.Idle || d.Rest || d.Watchdog
-}
-
 // Scheduler manages all UI-thread deadlines without background goroutines so
 // the DRM/SDL loop can compute exact poll timeouts and stay at 0% idle CPU.
 type Scheduler struct {

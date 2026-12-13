@@ -50,12 +50,6 @@ func load() {
 	})
 }
 
-// Count returns the number of MDI glyphs loaded from assets/icons.txt.
-func Count() int {
-	load()
-	return len(table)
-}
-
 // Glyph returns the UTF-8 glyph for an icon name, with or without its "mdi:" prefix.
 func Glyph(name string) (string, bool) {
 	load()

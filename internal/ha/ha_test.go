@@ -191,7 +191,7 @@ func TestArtBaseAndFetchGuards(t *testing.T) {
 	if _, err := FetchArt(context.Background(), base, "/missing?token=super-secret-value"); err == nil || strings.Contains(err.Error(), "super-secret-value") {
 		t.Fatalf("expected error without token leak, got: %v", err)
 	}
-	for _, badPath := range []string{"https://evil.example/a", "/bad path", "/bad\npath", "/redirect", "/huge"} {
+	for _, badPath := range []string{"https://evil.example/a", "//evil.example/a", "/bad path", "/bad\npath", "/redirect", "/huge"} {
 		if _, err := FetchArt(context.Background(), base, badPath); err == nil {
 			t.Fatalf("FetchArt(%q) should fail", badPath)
 		}

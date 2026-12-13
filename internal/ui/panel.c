@@ -15,6 +15,8 @@ static struct {
     lv_obj_t *dots_row;
     lv_obj_t *status_pill;
     lv_obj_t *status_lbl;
+    lv_obj_t *fallback_msg_box;
+    lv_obj_t *fallback_msg_lbl;
     lv_obj_t *pager;
     lv_obj_t *sheet_obj;
 
@@ -90,6 +92,17 @@ static void update_strip(void) {
         lv_obj_set_style_bg_color(dot, ui_color(active ? UI_COL_BRIGHT : UI_COL_DOT), 0);
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     }
+}
+
+static void update_fallback_message(void) {
+    if (!g_app.fallback_msg_box || !g_app.fallback_msg_lbl) {
+        return;
+    }
+    bool show = (g_app.page_count == 0 && g_app.message[0] != '\0');
+    if (show) {
+        ui_set_label_text(g_app.fallback_msg_lbl, g_app.message);
+    }
+    lv_obj_set_hidden(g_app.fallback_msg_box, !show);
 }
 
 static void set_stats_shown(bool shown) {
@@ -192,10 +205,12 @@ int hapanel_ui_init(int width, int height, float scale,
 
     g_app.disp = ui_backend_init(width, height, wake_fd);
     if (!g_app.disp) {
+        lv_deinit();
         return -1;
     }
     if (ui_theme_init(scale, inter, inter_len, icons, icons_len) != 0) {
         ui_backend_destroy();
+        lv_deinit();
         return -2;
     }
 
@@ -260,6 +275,14 @@ int hapanel_ui_init(int width, int height, float scale,
     g_app.status_lbl = ui_make_label(g_app.status_pill, "", f->label_sb, UI_COL_WARN);
     lv_obj_set_hidden(g_app.status_pill, true);
 
+    g_app.fallback_msg_box = ui_make_card(g_app.scr, width - 2 * margin, LV_SIZE_CONTENT);
+    lv_obj_align(g_app.fallback_msg_box, LV_ALIGN_TOP_MID, 0, strip_h + ui_S(sc, 42.0f));
+    lv_obj_set_style_pad_all(g_app.fallback_msg_box, ui_S(sc, 14.0f), 0);
+    g_app.fallback_msg_lbl = ui_make_label(g_app.fallback_msg_box, "", f->body, UI_COL_MUTED);
+    lv_obj_set_width(g_app.fallback_msg_lbl, width - 2 * margin - ui_S(sc, 28.0f));
+    lv_label_set_long_mode(g_app.fallback_msg_lbl, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_hidden(g_app.fallback_msg_box, true);
+
     g_app.sheet_obj = ui_sheet_create(g_app.scr);
     if (g_app.sheet_obj) {
         lv_obj_set_hidden(g_app.sheet_obj, true);
@@ -306,9 +329,13 @@ void hapanel_ui_set_layout(const ui_layout_t *layout) {
         const char *title = layout->pages ? layout->pages[i].title : "";
         bool moving = layout->pages ? layout->pages[i].moving : false;
         g_app.pages[i] = ui_page_slot_create(g_app.pager, g_app.width, pager_h, title, moving);
+        if (layout->pages && layout->pages[i].section_count > 0) {
+            ui_page_slot_update(g_app.pages[i], i, g_app.width, &layout->pages[i], g_app.status, g_app.message);
+        }
     }
     create_stats_slot();
     hapanel_ui_keep_page(total_pages());
+    update_fallback_message();
 }
 
 void hapanel_ui_update_page(int page, const ui_page_t *p) {
@@ -387,6 +414,7 @@ void hapanel_ui_set_status(const char *status, const char *message) {
     for (int i = 0; i < g_app.page_count; i++) {
         ui_page_slot_apply_status(g_app.pages[i], g_app.status, g_app.message);
     }
+    update_fallback_message();
 }
 
 void hapanel_ui_set_backdrop(const ui_backdrop_t *b) {

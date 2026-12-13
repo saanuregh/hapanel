@@ -14,7 +14,7 @@ depends:
   - libfreetype6
   - libudev1
 contents:
-  - src: ./hapanel
+  - src: ${BIN:-./build/kiosk/hapanel}
     dst: /usr/local/bin/hapanel
     file_info:
       mode: 0755
