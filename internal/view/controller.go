@@ -1,0 +1,578 @@
+package view
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/saanuregh/hapanel/internal/dashboard"
+	"github.com/saanuregh/hapanel/internal/ha"
+	"github.com/saanuregh/hapanel/internal/icons"
+	"github.com/saanuregh/hapanel/internal/look"
+	"github.com/saanuregh/hapanel/internal/sys"
+)
+
+// sheetHours is the minimum history window kept beyond any trend graph: sheets show 24h.
+const sheetHours uint32 = 24
+
+var segmentColors = [6]look.RGB{0xa594ff, 0x36c2d8, 0xf5b14a, 0xff6b8b, 0x4cd68a, 0xc27cff}
+
+func segmentColor(index int) look.RGB {
+	return segmentColors[index%len(segmentColors)]
+}
+
+type pageState struct {
+	snapshot PageView
+	built    bool
+	stale    bool
+	moving   bool
+}
+
+// Option configures a Controller.
+type Option func(*Controller)
+
+// WithClock overrides the clock used by the controller and scheduler.
+func WithClock(fn func() time.Time) Option {
+	return func(c *Controller) {
+		if fn != nil {
+			c.Clock = fn
+		}
+	}
+}
+
+// WithStats configures the host stats page enablement, proc/sys root, and battery dir.
+func WithStats(enabled bool, root, batteryDir string) Option {
+	return func(c *Controller) {
+		c.statsEnabled = enabled
+		if root != "" {
+			c.statsRoot = root
+		}
+		c.batteryDir = batteryDir
+	}
+}
+
+// WithWatchdog configures the systemd watchdog interval and notification callback.
+func WithWatchdog(interval time.Duration, notify func()) Option {
+	return func(c *Controller) {
+		c.watchdogInterval = interval
+		if notify != nil {
+			c.onWatchdog = notify
+		}
+	}
+}
+
+// Controller owns all live UI state, builds snapshots, diffs pages, routes user
+// events to HA commands, and drives the single-threaded Scheduler.
+type Controller struct {
+	renderer Renderer
+	cmds     chan<- ha.Command
+
+	Clock func() time.Time
+	sched *Scheduler
+
+	Layout           *dashboard.Layout
+	Entities         map[string]ha.EntityState
+	History          map[string][]ha.Point
+	Forecasts        map[look.ForecastKey][]look.ForecastEntry
+	Extras           extrasState
+	OpenSheet        *openSheet
+	LayoutGeneration uint64
+
+	pages        []pageState
+	currentPage  int
+	statsEnabled bool
+	statsShown   bool
+	statsRoot    string
+	batteryDir   string
+	statsSampler sys.Sampler
+	lastStats    []StatTileView
+
+	status      string
+	message     string
+	lastSky     BackdropView
+	hasBackdrop bool
+
+	lively  bool
+	resting bool
+	night   bool
+	bright  bool
+
+	watchdogInterval time.Duration
+	onWatchdog       func()
+}
+
+// NewController creates a view controller wired to renderer and cmds.
+func NewController(renderer Renderer, cmds chan<- ha.Command, opts ...Option) *Controller {
+	c := &Controller{
+		renderer:     renderer,
+		cmds:         cmds,
+		Clock:        time.Now,
+		Entities:     make(map[string]ha.EntityState),
+		History:      make(map[string][]ha.Point),
+		Forecasts:    make(map[look.ForecastKey][]look.ForecastEntry),
+		Extras:       newExtrasState(),
+		statsEnabled: true,
+		statsRoot:    "/",
+		lively:       true,
+		resting:      false,
+		bright:       true,
+		onWatchdog:   func() { sys.Notify("WATCHDOG=1") },
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	now := c.localNow()
+	c.sched = NewScheduler(now)
+	if c.watchdogInterval > 0 {
+		c.sched.SetWatchdog(c.watchdogInterval, now)
+	}
+	c.renderer.SetStatsEnabled(c.statsEnabled)
+	c.renderer.SetClock(now.Hour(), now.Minute(), now.Second())
+	c.renderer.SetMotion(c.lively, c.resting)
+	return c
+}
+
+// SetClock replaces the clock function used for rendering and scheduling.
+func (c *Controller) SetClock(fn func() time.Time) {
+	if fn != nil {
+		c.Clock = fn
+	}
+}
+
+// SetStatsEnabled enables or disables the host stats page.
+func (c *Controller) SetStatsEnabled(enabled bool) {
+	if c.statsEnabled == enabled {
+		return
+	}
+	c.statsEnabled = enabled
+	c.renderer.SetStatsEnabled(enabled)
+	c.keepPage()
+	c.syncStatsShown()
+}
+
+// NextTimeout returns the duration until the next scheduled deadline from now.
+func (c *Controller) NextTimeout(now time.Time) time.Duration {
+	return c.sched.NextTimeout(now)
+}
+
+// CurrentPage returns the currently active page index.
+func (c *Controller) CurrentPage() int {
+	return c.currentPage
+}
+
+// PageCount returns the total number of pages (HA views + stats page if enabled).
+func (c *Controller) PageCount() int {
+	count := c.haPageCount()
+	if c.statsEnabled {
+		count++
+	}
+	return count
+}
+
+// StatsShown reports whether the host stats page is currently active.
+func (c *Controller) StatsShown() bool {
+	return c.statsShown
+}
+
+func (c *Controller) haPageCount() int {
+	if c.Layout == nil {
+		return 0
+	}
+	return len(c.Layout.Pages)
+}
+
+func (c *Controller) localNow() time.Time {
+	return c.Clock().Local()
+}
+
+func (c *Controller) today() look.Date {
+	return look.DateOf(c.localNow())
+}
+
+func (c *Controller) nowSec() float64 {
+	return float64(c.localNow().UnixMilli()) / 1000.0
+}
+
+func (c *Controller) entityInfo(entityID string) *look.EntityInfo {
+	st, ok := c.Entities[entityID]
+	if !ok {
+		return nil
+	}
+	return &look.EntityInfo{
+		State:       st.State,
+		Attrs:       st.Attributes,
+		LastChanged: st.LastChanged,
+	}
+}
+
+func (c *Controller) send(cmd ha.Command) {
+	if c.cmds == nil {
+		return
+	}
+	select {
+	case c.cmds <- cmd:
+	default:
+		fmt.Fprintf(os.Stderr, "hapanel: dropped a command, the client is busy or gone: %v\n", cmd.Kind)
+	}
+}
+
+// Apply processes one Home Assistant client update and refreshes affected views.
+func (c *Controller) Apply(u ha.Update) {
+	switch u.Kind {
+	case ha.UpdateConnection:
+		c.status = statusText(u.Connection)
+		c.renderer.SetStatus(c.status, c.message)
+	case ha.UpdateLayout:
+		c.LayoutGeneration++
+		c.applyLayout(u.Layout, u.LayoutErr)
+	case ha.UpdateStates:
+		now := c.nowSec()
+		touched := make([]string, 0, len(u.States))
+		for _, ch := range u.States {
+			if ch.State != nil {
+				if pts, ok := c.History[ch.EntityID]; ok {
+					t := ch.State.LastChanged
+					if t <= 0 {
+						t = now
+					}
+					if len(pts) == 0 || pts[len(pts)-1].State != ch.State.State {
+						c.History[ch.EntityID] = append(pts, ha.Point{Time: t, State: ch.State.State})
+					}
+				}
+				c.Entities[ch.EntityID] = ch.State.Clone()
+			} else {
+				delete(c.Entities, ch.EntityID)
+			}
+			touched = append(touched, ch.EntityID)
+		}
+		c.refreshEntities(touched)
+		c.updateMediaProgress()
+	case ha.UpdateHistory:
+		ids := make([]string, 0, len(u.History))
+		for _, h := range u.History {
+			ids = append(ids, h.EntityID)
+			old, hadOld := c.History[h.EntityID]
+			switch {
+			case hadOld && len(h.Points) > 0:
+				first := h.Points[0].Time
+				merged := make([]ha.Point, 0, len(old)+len(h.Points))
+				for _, p := range old {
+					if p.Time < first {
+						merged = append(merged, p)
+					}
+				}
+				merged = append(merged, h.Points...)
+				c.History[h.EntityID] = merged
+			case hadOld && len(h.Points) == 0:
+				c.History[h.EntityID] = old
+			default:
+				c.History[h.EntityID] = slices.Clone(h.Points)
+			}
+		}
+		c.trimHistory()
+		if c.OpenSheet != nil && c.OpenSheet.target.kind == targetEntity {
+			if slices.Contains(ids, c.OpenSheet.target.entityID) {
+				c.OpenSheet.hasHistory = true
+			}
+		}
+		c.refreshEntities(ids)
+	case ha.UpdateForecast:
+		c.applyForecast(u.EntityID, u.ForecastKind, u.Forecast)
+	case ha.UpdateCalendarEvents:
+		c.applyCalendarEvents(u.EntityID, u.Events)
+	case ha.UpdateTodoItems:
+		c.applyTodoItems(u.EntityID, u.Items)
+	case ha.UpdateArt:
+		c.applyAlbumArt(u.EntityID, u.ArtURL, u.ArtBytes)
+	}
+	c.showSky()
+}
+
+func (c *Controller) applyForecast(entityID string, fallbackKind dashboard.ForecastKind, raw map[string]any) {
+	kind, entries, ok := look.ParseForecast(raw)
+	if !ok && raw != nil {
+		if _, hasType := raw["type"]; !hasType {
+			withType := make(map[string]any, len(raw)+1)
+			for k, v := range raw {
+				withType[k] = v
+			}
+			withType["type"] = fallbackKind.Name()
+			kind, entries, ok = look.ParseForecast(withType)
+		}
+	}
+	if !ok {
+		return
+	}
+	c.Forecasts[look.ForecastKey{EntityID: entityID, Kind: kind}] = entries
+	c.refreshEntities([]string{entityID})
+}
+
+// ShowPage navigates to page (clamped to valid bounds), counts as a touch,
+// and catches up neighbor pages while evicting far pages.
+func (c *Controller) ShowPage(page int) {
+	clamped := c.clampPage(page)
+	c.touched(c.localNow())
+	c.renderer.ShowPage(clamped)
+	c.setCurrentPage(clamped)
+}
+
+func (c *Controller) keepPage() {
+	c.clampCurrentPage()
+	c.renderer.KeepPage(c.PageCount())
+}
+
+func (c *Controller) clampCurrentPage() {
+	c.currentPage = c.clampPage(c.currentPage)
+}
+
+func (c *Controller) clampPage(page int) int {
+	count := c.PageCount()
+	if count <= 0 || page < 0 {
+		return 0
+	}
+	if page >= count {
+		return count - 1
+	}
+	return page
+}
+
+func (c *Controller) setCurrentPage(page int) {
+	if page == c.currentPage {
+		return
+	}
+	c.currentPage = page
+	c.onPageChanged(page)
+}
+
+// HandleEvent processes one user or lifecycle event from the renderer.
+func (c *Controller) HandleEvent(ev Event) {
+	now := c.localNow()
+	switch ev.Kind {
+	case EventTap:
+		c.touched(now)
+		c.tapped(ev.Page, ev.Section, ev.Card)
+	case EventHold:
+		c.touched(now)
+		c.held(ev.Page, ev.Section, ev.Card)
+	case EventHoldEntity:
+		c.touched(now)
+		c.openEntity(ev.Name, "")
+	case EventCardAction:
+		c.touched(now)
+		c.cardAction(ev.Page, ev.Section, ev.Card, ev.Name, ev.Value)
+	case EventPageChanged:
+		c.touched(now)
+		clamped := c.clampPage(ev.Page)
+		c.setCurrentPage(clamped)
+	case EventSheetClosed:
+		c.touched(now)
+		c.OpenSheet = nil
+	case EventSheetToggle:
+		c.touched(now)
+		c.sheetCall("toggle", map[string]any{})
+	case EventSheetLevel:
+		c.touched(now)
+		c.sheetLevel(ev.Level)
+	case EventSheetPreset:
+		c.touched(now)
+		c.sheetPreset(ev.Index)
+	case EventSheetSwatch:
+		c.touched(now)
+		c.sheetSwatch(ev.Index)
+	case EventStatsShownChanged:
+		c.setStatsShown(ev.Shown)
+	case EventTouched:
+		c.touched(now)
+	}
+}
+
+// Tick evaluates all scheduled timers at now and performs any due work.
+func (c *Controller) Tick(now time.Time) {
+	due := c.sched.Due(now)
+	if due.Clock {
+		t := c.localNow()
+		c.renderer.SetClock(t.Hour(), t.Minute(), t.Second())
+	}
+	if due.MediaProgress {
+		ids := c.mediaOnCurrentPage()
+		if len(ids) > 0 {
+			c.refreshEntities(ids)
+		}
+	}
+	if due.Refresh {
+		c.refreshAll()
+	}
+	if due.Stats && c.statsShown {
+		c.sampleStats()
+	}
+	if due.Idle {
+		c.setMotion(false, c.resting)
+		c.updateBrightness()
+		if c.currentPage != 0 {
+			c.renderer.ShowPage(0)
+			c.setCurrentPage(0)
+		}
+		if c.OpenSheet != nil {
+			c.OpenSheet = nil
+			c.renderer.SetSheet(false, SheetView{})
+		}
+	}
+	if due.Rest {
+		c.setMotion(c.lively, true)
+	}
+	if due.Watchdog && c.onWatchdog != nil {
+		c.onWatchdog()
+	}
+}
+
+func (c *Controller) touched(now time.Time) {
+	c.sched.Touched(now)
+	c.setMotion(true, false)
+	c.updateBrightness()
+}
+
+func (c *Controller) setMotion(lively, resting bool) {
+	if c.lively == lively && c.resting == resting {
+		return
+	}
+	c.lively = lively
+	c.resting = resting
+	c.renderer.SetMotion(lively, resting)
+}
+
+func (c *Controller) updateBrightness() {
+	bright := !c.night || c.lively
+	if bright == c.bright {
+		return
+	}
+	c.bright = bright
+	c.renderer.SetBrightness(bright)
+}
+
+func (c *Controller) isStatsPage() bool {
+	return c.statsEnabled && c.currentPage == c.haPageCount()
+}
+
+func (c *Controller) syncStatsShown() {
+	c.setStatsShown(c.isStatsPage())
+}
+
+func (c *Controller) setStatsShown(shown bool) {
+	if shown == c.statsShown {
+		return
+	}
+	c.statsShown = shown
+	now := c.localNow()
+	c.sched.SetStatsShown(shown, now)
+	if shown {
+		// CPU use is measured from this visit's first sample, not from the last visit.
+		c.statsSampler = sys.Sampler{}
+		c.sampleStats()
+	}
+}
+
+func (c *Controller) sampleStats() {
+	stats := c.statsSampler.Sample(c.statsRoot)
+	var bat *sys.Battery
+	hasBat := c.batteryDir != ""
+	if hasBat {
+		bat = sys.ReadBattery(c.batteryDir)
+	}
+	rows := sys.Rows(stats, bat, hasBat)
+	tiles := make([]StatTileView, len(rows))
+	for i, r := range rows {
+		tiles[i] = StatTileView{
+			Label: r.Label,
+			Value: r.Value,
+			Glyph: icons.Named(r.Icon),
+			Tone:  r.Tone,
+		}
+	}
+	if slices.Equal(c.lastStats, tiles) {
+		return
+	}
+	c.lastStats = tiles
+	c.renderer.SetStats(tiles)
+}
+
+func (c *Controller) section(page, section int) *dashboard.Section {
+	if c.Layout == nil || page < 0 || page >= len(c.Layout.Pages) {
+		return nil
+	}
+	p := &c.Layout.Pages[page]
+	if section < 0 || section >= len(p.Sections) {
+		return nil
+	}
+	return &p.Sections[section]
+}
+
+func (c *Controller) cardAt(page, section, card int) *dashboard.Card {
+	sec := c.section(page, section)
+	if sec == nil || card < 0 || card >= len(sec.Cards) {
+		return nil
+	}
+	return &sec.Cards[card]
+}
+
+func (c *Controller) tapped(page, section, card int) {
+	found := c.cardAt(page, section, card)
+	if found == nil {
+		return
+	}
+	if found.Kind == dashboard.CardTile && found.Tile != nil {
+		if found.Tile.Action.Kind == dashboard.TapActionMoreInfo {
+			c.held(page, section, card)
+			return
+		}
+		c.send(ha.Command{
+			Kind:       ha.CommandTap,
+			Generation: c.LayoutGeneration,
+			Page:       page,
+			Section:    section,
+			Card:       card,
+		})
+		return
+	}
+	c.held(page, section, card)
+}
+
+func (c *Controller) held(page, section, card int) {
+	found := c.cardAt(page, section, card)
+	if found == nil {
+		return
+	}
+	switch found.Kind {
+	case dashboard.CardTile:
+		if found.Tile != nil {
+			name := c.shownName(page, section, card)
+			c.openEntity(found.Tile.EntityID, name)
+		}
+	case dashboard.CardWeather:
+		c.OpenSheet = &openSheet{
+			target: sheetTarget{
+				kind:    targetWeather,
+				page:    page,
+				section: section,
+				card:    card,
+			},
+			hasHistory: true,
+		}
+		c.showSheet()
+	}
+}
+
+func statusText(state ha.ConnectionState) string {
+	switch state.Kind {
+	case ha.ConnectionConnecting:
+		return "Connecting…"
+	case ha.ConnectionConnected:
+		return ""
+	case ha.ConnectionAuthFailed:
+		return "Token refused"
+	case ha.ConnectionRetrying:
+		return fmt.Sprintf("Offline · retrying in %d s", state.Seconds)
+	default:
+		return ""
+	}
+}
