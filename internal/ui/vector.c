@@ -123,9 +123,10 @@ static void draw_curve_cb(lv_event_t *e) {
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
     float sc = ui_scale();
-    float x0 = (float)a.x1;
+    float pad_x = ctx->style.draw_now_dot ? 5.5f * sc : 0.0f;
+    float x0 = (float)a.x1 + pad_x;
     float y0 = (float)a.y1;
-    float w = (float)(a.x2 - a.x1 + 1);
+    float w = (float)(a.x2 - a.x1 + 1) - 2.0f * pad_x;
     float h = (float)(a.y2 - a.y1 + 1);
     if (w <= 1.0f || h <= 1.0f) {
         return;

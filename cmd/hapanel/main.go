@@ -1,15 +1,151 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
 
-	_ "github.com/BurntSushi/toml"
-	_ "github.com/coder/websocket"
-
-	"github.com/saanuregh/hapanel/assets"
+	"github.com/saanuregh/hapanel/internal/config"
+	"github.com/saanuregh/hapanel/internal/ha"
+	"github.com/saanuregh/hapanel/internal/sys"
 	"github.com/saanuregh/hapanel/internal/ui"
+	"github.com/saanuregh/hapanel/internal/view"
+)
+
+const (
+	defaultDesktopWidth  = 432
+	defaultDesktopHeight = 898
 )
 
 func main() {
-	fmt.Printf("hapanel 0.1.0 (%s, fonts=%d+%d bytes)\n", ui.BackendName(), len(assets.InterTTF), len(assets.IconsTTF))
+	os.Exit(runMain())
+}
+
+func runMain() int {
+	action, err := config.LoadProcess()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hapanel: %v\n", err)
+		return 2
+	}
+	switch action.Kind {
+	case config.ActionHelp:
+		fmt.Print(action.Text)
+		return 0
+	case config.ActionVersion:
+		fmt.Println(action.Text)
+		return 0
+	}
+	cfg := action.Config
+	for _, w := range cfg.Warnings {
+		fmt.Fprintf(os.Stderr, "hapanel: %s\n", w)
+	}
+	token, err := config.ReadToken(cfg.TokenFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hapanel: %v\n", err)
+		return 2
+	}
+	if err := run(cfg, token); err != nil {
+		fmt.Fprintf(os.Stderr, "hapanel: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func run(cfg config.Config, token string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	var backlight *sys.Backlight
+	var onBrightness func(bool)
+	if cfg.Backlight != nil {
+		bl := cfg.Backlight
+		var blDir string
+		switch bl.Device.Kind {
+		case config.DeviceAuto:
+			found, err := sys.DiscoverBacklight("/")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "hapanel: %v\n", err)
+			} else if found == "" {
+				fmt.Fprintln(os.Stderr, "hapanel: no backlight device found under /sys/class/backlight")
+			} else {
+				blDir = found
+			}
+		case config.DevicePath:
+			blDir = bl.Device.Path
+		}
+		if blDir != "" {
+			if opened := sys.OpenBacklight(blDir); opened != nil {
+				backlight = opened
+				defer backlight.Close()
+				day := bl.DayPercent
+				night := bl.NightPercent
+				backlight.FadeTo(day)
+				onBrightness = func(bright bool) {
+					if bright {
+						backlight.FadeTo(day)
+					} else {
+						backlight.FadeTo(night)
+					}
+				}
+			} else {
+				fmt.Fprintf(os.Stderr, "hapanel: could not open backlight at %s (missing or zero max_brightness)\n", blDir)
+			}
+		}
+	}
+
+	scale := float32(cfg.ScaleFactor)
+	if scale <= 0 {
+		scale = 1.0
+	}
+	panel, err := ui.New(defaultDesktopWidth, defaultDesktopHeight, scale, onBrightness)
+	if err != nil {
+		return err
+	}
+	defer panel.Close()
+
+	var batteryDir string
+	switch cfg.Battery.Kind {
+	case config.DeviceAuto:
+		batteryDir = sys.DiscoverBattery("/")
+	case config.DevicePath:
+		batteryDir = cfg.Battery.Path
+	}
+
+	opts := []view.Option{
+		view.WithStats(cfg.Stats, "/", batteryDir),
+	}
+	if interval, ok := sys.WatchdogInterval(); ok {
+		opts = append(opts, view.WithWatchdog(interval, func() {
+			sys.Notify("WATCHDOG=1")
+		}))
+	}
+
+	cmds := make(chan ha.Command, 16)
+	ctrl := view.NewController(panel, cmds, opts...)
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	// Wake the UI poll loop immediately on signal cancellation.
+	go func() {
+		<-ctx.Done()
+		panel.Mailbox().Post(func() {})
+	}()
+
+	go ha.Run(ctx, ha.ClientConfig{
+		URL:       cfg.WSURL,
+		Token:     token,
+		Dashboard: cfg.Dashboard,
+		Timing:    ha.DefaultTiming(),
+	}, cmds, func(u ha.Update) {
+		panel.Mailbox().Post(func() {
+			ctrl.Apply(u)
+		})
+	})
+
+	sys.Notify("READY=1")
+	return panel.RunLoop(ctx, ctrl)
 }
