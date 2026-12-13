@@ -1,10 +1,11 @@
 # hapanel
 
-A fast, native full-screen Home Assistant wall panel kiosk for Linux, built with Rust and
-[Slint](https://slint.dev).
+A fast, native full-screen Home Assistant wall panel kiosk for Linux, built with **Go** and
+[LVGL](https://lvgl.io) `v9.6.0`.
 
-`hapanel` renders directly to DRM/KMS + `libinput` with **no browser and no compositor** — keeping
-memory and CPU use low on recycled phones, tablets, and single-board computers.
+`hapanel` renders directly to Linux DRM/KMS + `libinput` with **no browser and no compositor** —
+keeping memory (~27–55 MB RSS) and idle CPU (~0%) low on recycled phones, tablets, and single-board
+computers.
 
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Home view: weather, clocks, lights, sensor graph, and energy distribution" width="205">
@@ -29,12 +30,13 @@ memory and CPU use low on recycled phones, tablets, and single-board computers.
   - Detail sheets for lights (brightness + color/Kelvin swatches), fans (speed + presets), switches,
     and 24-hour numeric/state history
 - **Zero-config kiosk ergonomics**:
-  - Offline builds with bundled Inter + full Material Design Icons (7,430 `mdi:*` icons)
+  - Single ~5.7 MB stripped binary with embedded Inter Variable + full Material Design Icons (7,430
+    `mdi:*` icons)
   - Optional automatic screen brightness dimming at night while idle
   - Built-in host stats page (CPU, memory, temperature, Wi-Fi, uptime, auto-detected battery, RSS),
     opt-out via `--no-stats`
-  - Hardened `systemd` service (`DynamicUser`, `LoadCredential`, `WatchdogSec=60`, `MemoryMax=256M`)
-    and reusable NixOS module
+  - Hardened `systemd` service (`DynamicUser`, `LoadCredential`, `WatchdogSec=60`, `MemoryMax=256M`),
+    reusable NixOS module, and `.deb` packages via `nfpm`
 
 ## Quick start (preview on your laptop)
 
@@ -47,8 +49,9 @@ nix run github:saanuregh/hapanel#desktop -- \
   --url https://homeassistant.local:8123 \
   --token-file ~/.config/hapanel/token
 
-# Or with Cargo:
-cargo run --no-default-features --features desktop -- \
+# Or with Make + Go (SDL2):
+make MODE=desktop build
+./build/desktop/hapanel \
   --url https://homeassistant.local:8123 \
   --token-file ~/.config/hapanel/token
 ```
@@ -67,6 +70,7 @@ See [`contrib/config.toml.example`](contrib/config.toml.example) for a complete 
 ```toml
 url = "https://homeassistant.local:8123"
 # dashboard = "dashboard-panel"
+# scale_factor = 2.5
 # stats = true
 # battery = "auto"
 
@@ -81,11 +85,11 @@ through process lists. Always pass a token file or use systemd `LoadCredential=h
 
 ### Renderer and display scale
 
-`hapanel` uses Slint's standard environment variables for the LinuxKMS backend:
-
-- `SLINT_BACKEND=linuxkms-femtovg` (GPU, default) or `SLINT_BACKEND=linuxkms-software` (CPU fallback
-  for boards without Mesa/GBM)
-- `SLINT_SCALE_FACTOR=2.5` (adjust logical UI scale for high-DPI screens)
+- **Software DRM (default, `hapanel`):** KMS dumb buffers with LVGL dirty-rect partial redraws and
+  zero Mesa/GPU driver dependencies.
+- **EGL DRM (`hapanel-egl`):** OpenGL ES + GBM scanout with identical ThorVG/FreeType rendering.
+- **Scale factor:** Set via `--scale 2.5`, `HAPANEL_SCALE_FACTOR=2.5`, or `scale_factor = 2.5` in
+  `config.toml`.
 
 ## Installing on NixOS
 
@@ -98,6 +102,7 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
     url = "https://homeassistant.local:8123";
     tokenFile = "/var/lib/hapanel/ha-token";
     dashboard = "dashboard-panel";
+    renderer = "software"; # or "egl"
     scaleFactor = 2.5;
     backlight = {
       enable = true;
@@ -110,12 +115,14 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
 
 ## Installing on Debian / Raspberry Pi OS / other Linux
 
-1. Build the kiosk binary (requires `pkg-config`, `libfontconfig`, `libfreetype`, `libdrm`,
-   `libgbm`, `libinput`, `libxkbcommon`, `libudev` headers):
+1. Build the kiosk binary (requires `go`, `cmake`, `ninja`, `pkg-config`, `libfreetype6-dev`,
+   `libdrm-dev`, `libinput-dev`, `libudev-dev`; add `libgbm-dev libegl-dev libgles-dev` for
+   `MODE=kiosk-egl`):
    ```sh
-   cargo build --release
-   sudo install -m 755 target/release/hapanel /usr/local/bin/hapanel
+   make MODE=kiosk build
+   sudo install -m 755 build/kiosk/hapanel /usr/local/bin/hapanel
    ```
+   Or build a `.deb` package with `nix build .#deb` (uses `nfpm.yaml`).
 2. Create `/etc/hapanel/token` (`chmod 600`) and copy `contrib/config.toml.example` to
    `/etc/hapanel/config.toml`.
 3. Install `contrib/hapanel.service` to `/etc/systemd/system/hapanel.service` (and
@@ -130,14 +137,14 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
 ## Development
 
 ```sh
-# Enter dev shell (or use your local Rust toolchain):
+# Enter dev shell (Go + pinned LVGL headless + pkg-config + nfpm):
 nix develop
 
-# Run tests and clippy:
-SLINT_EMIT_DEBUG_INFO=1 cargo test --no-default-features
-cargo clippy --all-targets -- -D warnings
+# Run all Go + LVGL tests and vet:
+go test -race ./...
+go vet ./...
 
-# Render deterministic screenshots of all cards and weather skies:
+# Render deterministic screenshots of all 19 cards, sheets, and weather skies:
 python3 examples/screens.py render /tmp/hapanel-screens
 ```
 

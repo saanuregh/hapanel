@@ -11,16 +11,12 @@ WatchdogSec=60
 Restart=always
 RestartSec=2
 
-# Backend: linuxkms-femtovg (GPU) or linuxkms-software (CPU fallback).
-Environment=SLINT_BACKEND=linuxkms-femtovg
 # Adjust logical UI scale to match your screen DPI (e.g. 2.5 on a 1080p phone).
-# Environment=SLINT_SCALE_FACTOR=2.5
-Environment=XDG_CACHE_HOME=/var/cache/hapanel
+# Environment=HAPANEL_SCALE_FACTOR=2.5
 
 LoadCredential=ha-token:/etc/hapanel/token
 DynamicUser=true
 SupplementaryGroups=video render input
-CacheDirectory=hapanel
 
 PrivateDevices=true
 BindPaths=/dev/dri /dev/input

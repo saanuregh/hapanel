@@ -1,120 +1,75 @@
 {
   lib,
-  rustPlatform,
-  stdenv,
+  buildGoModule,
   pkg-config,
-  clippy,
-  dejavu_fonts,
-  fontconfig,
-  freetype,
+  addDriverRunpath,
   libGL,
-  libdrm,
   libgbm,
-  libinput,
-  libxkbcommon,
-  makeFontsConf,
-  udev,
-  wayland,
-  libx11,
-  libxcursor,
-  libxi,
-  libxrandr,
-  desktop ? false,
+  lvgl,
+  mode ? "kiosk", # "headless" | "desktop" | "kiosk" | "kiosk-egl"
 }:
 let
-  runtimeLibs =
-    if desktop then
-      [
-        libGL
-        libxkbcommon
-        wayland
-        libx11
-        libxcursor
-        libxi
-        libxrandr
-      ]
+  isEGL = mode == "kiosk-egl";
+  pname =
+    if mode == "kiosk" then
+      "hapanel"
+    else if mode == "kiosk-egl" then
+      "hapanel-egl"
     else
-      [ libGL ];
+      "hapanel-${mode}";
 in
-rustPlatform.buildRustPackage {
-  pname = if desktop then "hapanel-desktop" else "hapanel";
+buildGoModule {
+  inherit pname;
   version = "0.1.0";
 
   src = lib.fileset.toSource {
     root = ./..;
     fileset = lib.fileset.unions [
-      ../Cargo.toml
-      ../Cargo.lock
-      ../build.rs
-      ../slint-project.json
+      ../go.mod
+      ../go.sum
       ../assets
-      ../examples
-      ../src
-      ../tests
-      ../ui
+      ../cmd
+      ../internal
+      ../tests/dashboards
     ];
   };
 
-  cargoLock.lockFile = ../Cargo.lock;
+  vendorHash = "sha256-yNrBPC0ARQft2h6kcJFWtJKSwjea7sUHBLc+g6BKOHk=";
 
-  buildNoDefaultFeatures = desktop;
-  buildFeatures = lib.optionals desktop [ "desktop" ];
+  nativeBuildInputs = [ pkg-config ] ++ lib.optionals isEGL [ addDriverRunpath ];
+  buildInputs = [ lvgl ];
 
-  nativeBuildInputs = [ pkg-config ];
-  buildInputs = [
-    fontconfig
-    freetype
-    libxkbcommon
-  ]
-  ++ lib.optionals (!desktop) [
-    libdrm
-    libgbm
-    libinput
-    udev
-  ]
-  ++ lib.optionals desktop [
-    wayland
-    libx11
-    libxcursor
-    libxi
-    libxrandr
+  ldflags = [
+    "-s"
+    "-w"
   ];
 
-  # Run tests and clippy on native builds; skip under cross-compilation so test-only Slint
-  # debug info stays out of cross-compiled kiosk binaries.
-  doCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
-
-  preCheck = ''
-    export SLINT_EMIT_DEBUG_INFO=1
-    export HOME=$TMPDIR
-    export XDG_CACHE_HOME=$TMPDIR/cache
-    mkdir -p $XDG_CACHE_HOME
-    export FONTCONFIG_FILE=${makeFontsConf { fontDirectories = [ dejavu_fonts ]; }}
-  '';
-
-  nativeCheckInputs = [ clippy ];
-
-  postCheck =
-    if desktop then
-      ''
-        cargo clippy --offline --no-default-features --features desktop --all-targets -- -D warnings
-      ''
+  subPackages =
+    if mode == "headless" then
+      [
+        "cmd/hapanel"
+        "cmd/screenshot"
+      ]
     else
-      ''
-        cargo clippy --offline --all-targets -- -D warnings
-      '';
+      [ "cmd/hapanel" ];
 
-  # glutin/winit load EGL and display libraries dynamically at runtime.
-  postFixup = ''
-    patchelf --add-rpath ${lib.makeLibraryPath runtimeLibs} $out/bin/hapanel
+  # Run full Go + LVGL headless test suite on the headless check build;
+  # skip Cgo tests on DRM/SDL kiosk builds where no display exists in the sandbox.
+  doCheck = mode == "headless";
+
+  # LVGL's EGL DRM driver loads libEGL.so.1 / libGLESv2.so.2 via dlopen at runtime.
+  postFixup = lib.optionalString isEGL ''
+    addDriverRunpath $out/bin/hapanel
+    patchelf --add-rpath ${
+      lib.makeLibraryPath [
+        libGL
+        libgbm
+      ]
+    } $out/bin/hapanel
   '';
 
   meta = {
-    description =
-      if desktop then
-        "Native Home Assistant wall panel (windowed desktop preview)"
-      else
-        "Native full-screen Home Assistant wall panel kiosk for Linux (DRM/KMS + Slint)";
+    description = "Native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL, ${mode})";
     homepage = "https://github.com/saanuregh/hapanel";
     license = lib.licenses.mit;
     mainProgram = "hapanel";

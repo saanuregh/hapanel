@@ -1,29 +1,9 @@
 pkgs:
-let
-  # `slint-lsp format --inline` rewrites every file even when unchanged; write only when different.
-  slintFormat = pkgs.writeShellApplication {
-    name = "slint-format";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.diffutils
-      pkgs.slint-lsp
-    ];
-    text = ''
-      formatted=$(mktemp)
-      trap 'rm -f "$formatted"' EXIT
-      for file in "$@"; do
-        slint-lsp format "$file" >"$formatted"
-        cmp --quiet "$formatted" "$file" || cat "$formatted" >"$file"
-      done
-    '';
-  };
-in
 pkgs.treefmt.withConfig {
   runtimeInputs = with pkgs; [
     nixfmt
+    go
     ruff
-    rustfmt
-    slintFormat
   ];
   settings = {
     tree-root-file = "flake.nix";
@@ -31,6 +11,11 @@ pkgs.treefmt.withConfig {
       nixfmt = {
         command = "nixfmt";
         includes = [ "*.nix" ];
+      };
+      gofmt = {
+        command = "gofmt";
+        options = [ "-w" ];
+        includes = [ "*.go" ];
       };
       ruff-check = {
         command = "ruff";
@@ -46,18 +31,6 @@ pkgs.treefmt.withConfig {
         options = [ "format" ];
         includes = [ "*.py" ];
         priority = 2;
-      };
-      rustfmt = {
-        command = "rustfmt";
-        options = [
-          "--edition"
-          "2024"
-        ];
-        includes = [ "*.rs" ];
-      };
-      slint = {
-        command = "slint-format";
-        includes = [ "*.slint" ];
       };
     };
   };

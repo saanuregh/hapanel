@@ -1,5 +1,5 @@
 {
-  description = "hapanel — native full-screen Home Assistant wall panel kiosk for Linux";
+  description = "hapanel — native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -14,8 +14,26 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       overlay = final: _prev: {
-        hapanel = final.callPackage ./nix/package.nix { };
-        hapanel-desktop = final.callPackage ./nix/package.nix { desktop = true; };
+        lvgl-headless = final.callPackage ./nix/lvgl.nix { mode = "headless"; };
+        lvgl-desktop = final.callPackage ./nix/lvgl.nix { mode = "desktop"; };
+        lvgl-kiosk = final.callPackage ./nix/lvgl.nix { mode = "kiosk"; };
+        lvgl-kiosk-egl = final.callPackage ./nix/lvgl.nix { mode = "kiosk-egl"; };
+        hapanel = final.callPackage ./nix/package.nix {
+          lvgl = final.lvgl-kiosk;
+          mode = "kiosk";
+        };
+        hapanel-egl = final.callPackage ./nix/package.nix {
+          lvgl = final.lvgl-kiosk-egl;
+          mode = "kiosk-egl";
+        };
+        hapanel-desktop = final.callPackage ./nix/package.nix {
+          lvgl = final.lvgl-desktop;
+          mode = "desktop";
+        };
+        hapanel-headless = final.callPackage ./nix/package.nix {
+          lvgl = final.lvgl-headless;
+          mode = "headless";
+        };
       };
       pkgsFor =
         system:
@@ -37,30 +55,10 @@
         system:
         let
           pkgs = pkgsFor system;
-          lvglHeadless = pkgs.callPackage ./nix/lvgl.nix { mode = "headless"; };
-          lvglDesktop = pkgs.callPackage ./nix/lvgl.nix { mode = "desktop"; };
-          lvglKiosk = pkgs.callPackage ./nix/lvgl.nix { mode = "kiosk"; };
-          lvglKioskEGL = pkgs.callPackage ./nix/lvgl.nix { mode = "kiosk-egl"; };
-          headlessGo = pkgs.callPackage ./nix/go-package.nix {
-            lvgl = lvglHeadless;
-            mode = "headless";
-          };
-          desktopGo = pkgs.callPackage ./nix/go-package.nix {
-            lvgl = lvglDesktop;
-            mode = "desktop";
-          };
-          hapanelGo = pkgs.callPackage ./nix/go-package.nix {
-            lvgl = lvglKiosk;
-            mode = "kiosk";
-          };
-          hapanelGoEGL = pkgs.callPackage ./nix/go-package.nix {
-            lvgl = lvglKioskEGL;
-            mode = "kiosk-egl";
-          };
           debArch = if system == "aarch64-linux" then "arm64" else "amd64";
-          debGo = pkgs.runCommand "hapanel-deb-${debArch}" { nativeBuildInputs = [ pkgs.nfpm ]; } ''
+          deb = pkgs.runCommand "hapanel-deb-${debArch}" { nativeBuildInputs = [ pkgs.nfpm ]; } ''
             mkdir -p work/contrib
-            cp ${hapanelGo}/bin/hapanel work/hapanel
+            cp ${pkgs.hapanel}/bin/hapanel work/hapanel
             cp ${./contrib/hapanel.service} work/contrib/hapanel.service
             cp ${./contrib/99-hapanel-backlight.rules} work/contrib/99-hapanel-backlight.rules
             cp ${./contrib/config.toml.example} work/contrib/config.toml.example
@@ -72,16 +70,14 @@
         {
           default = pkgs.hapanel;
           hapanel = pkgs.hapanel;
+          hapanel-egl = pkgs.hapanel-egl;
           desktop = pkgs.hapanel-desktop;
-          lvgl-headless = lvglHeadless;
-          lvgl-desktop = lvglDesktop;
-          lvgl-kiosk = lvglKiosk;
-          lvgl-kiosk-egl = lvglKioskEGL;
-          headless-go = headlessGo;
-          desktop-go = desktopGo;
-          hapanel-go = hapanelGo;
-          hapanel-go-egl = hapanelGoEGL;
-          deb-go = debGo;
+          headless = pkgs.hapanel-headless;
+          inherit deb;
+          lvgl-headless = pkgs.lvgl-headless;
+          lvgl-desktop = pkgs.lvgl-desktop;
+          lvgl-kiosk = pkgs.lvgl-kiosk;
+          lvgl-kiosk-egl = pkgs.lvgl-kiosk-egl;
         }
       );
 
@@ -91,34 +87,9 @@
         system:
         let
           pkgs = pkgsFor system;
-          desktopLibs = [
-            pkgs.libGL
-            pkgs.libxkbcommon
-            pkgs.wayland
-            pkgs.libx11
-            pkgs.libxcursor
-            pkgs.libxi
-            pkgs.libxrandr
-          ];
         in
         {
           default = pkgs.mkShell {
-            inputsFrom = [
-              pkgs.hapanel
-              pkgs.hapanel-desktop
-            ];
-            packages = [
-              pkgs.clippy
-              pkgs.rust-analyzer
-              pkgs.rustfmt
-              pkgs.nixfmt
-              pkgs.slint-lsp
-              (pkgs.python3.withPackages (p: [ p.fonttools ]))
-            ];
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath desktopLibs;
-          };
-
-          go = pkgs.mkShell {
             packages = [
               pkgs.go
               pkgs.pkg-config
@@ -127,7 +98,15 @@
               pkgs.nfpm
               pkgs.clang-tools
               pkgs.nixfmt
-              self.packages.${system}.lvgl-headless
+              pkgs.lvgl-headless
+              (pkgs.python3.withPackages (p: [ p.fonttools ]))
+            ];
+          };
+          desktop = pkgs.mkShell {
+            packages = [
+              pkgs.go
+              pkgs.pkg-config
+              pkgs.lvgl-desktop
             ];
           };
         }
@@ -161,6 +140,7 @@
               ];
             }).config;
           explicitCfg = evalModule {
+            scaleFactor = 2.5;
             backlight = {
               enable = true;
               device = "/sys/class/backlight/backlight";
@@ -169,6 +149,7 @@
             };
           };
           autoCfg = evalModule {
+            renderer = "egl";
             backlight = {
               enable = true;
               device = "auto";
@@ -192,6 +173,15 @@
               && autoSvc.serviceConfig.ReadWritePaths == [ "/sys/devices" ];
             "backlight enables udev rule" =
               nixpkgs.lib.hasInfix "SUBSYSTEM==\"backlight\"" explicitCfg.services.udev.extraRules;
+            "software default uses hapanel without hardware.graphics and sets HAPANEL_SCALE_FACTOR" =
+              explicitCfg.services.hapanel.renderer == "software"
+              && explicitCfg.services.hapanel.package.pname == "hapanel"
+              && !explicitCfg.hardware.graphics.enable
+              && explicitSvc.environment.HAPANEL_SCALE_FACTOR == "2.5"
+              && !(explicitSvc.environment ? SLINT_BACKEND)
+              && !(explicitSvc.environment ? SLINT_SCALE_FACTOR);
+            "egl renderer selects hapanel-egl and enables hardware.graphics" =
+              autoCfg.services.hapanel.package.pname == "hapanel-egl" && autoCfg.hardware.graphics.enable;
             "refuses /nix/store tokenFile" = refuses { tokenFile = "/nix/store/fake-token"; };
             "refuses nightPercent > dayPercent" = refuses {
               backlight = {
@@ -200,12 +190,16 @@
                 nightPercent = 20;
               };
             };
+            "refuses removed femtovg renderer" = refuses { renderer = "femtovg"; };
           };
           failures = nixpkgs.lib.attrNames (nixpkgs.lib.filterAttrs (_: ok: !ok) expectations);
         in
         {
           hapanel = pkgs.hapanel;
+          hapanel-egl = pkgs.hapanel-egl;
           desktop = pkgs.hapanel-desktop;
+          headless = pkgs.hapanel-headless;
+          deb = self.packages.${system}.deb;
           fmt = pkgs.runCommand "hapanel-fmt" { } ''
             export RUFF_CACHE_DIR="$TMPDIR/ruff-cache"
             cp -r ${self} "$TMPDIR/src"

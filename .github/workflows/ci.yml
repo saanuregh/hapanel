@@ -6,28 +6,34 @@ on:
   pull_request:
 
 jobs:
-  rust:
+  go:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
         with:
-          components: clippy, rustfmt
-      - name: Install Linux DRM/KMS and desktop headers
+          go-version-file: go.mod
+      - name: Install build and Linux DRM/SDL headers
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            pkg-config libfontconfig1-dev libfreetype6-dev \
-            libdrm-dev libgbm-dev libinput-dev libxkbcommon-dev libudev-dev \
-            libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
-            fonts-dejavu-core
+            cmake ninja-build pkg-config \
+            libfreetype6-dev libdrm-dev libinput-dev libudev-dev \
+            libgbm-dev libegl-dev libgles-dev libsdl2-dev
       - name: Format check
-        run: cargo fmt --check
-      - name: Test (no default features)
-        env:
-          SLINT_EMIT_DEBUG_INFO: "1"
-        run: cargo test --no-default-features
-      - name: Clippy (kiosk)
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Clippy (desktop)
-        run: cargo clippy --no-default-features --features desktop --all-targets -- -D warnings
+        run: test -z "$(gofmt -l cmd internal assets)"
+      - name: Pure-Go tests and vet
+        run: |
+          CGO_ENABLED=0 go test ./internal/config ./internal/sys ./internal/graph ./internal/icons ./internal/art ./internal/look ./internal/dashboard ./internal/ha ./internal/view
+          go test -race ./internal/config ./internal/sys ./internal/graph ./internal/icons ./internal/art ./internal/look ./internal/dashboard ./internal/ha ./internal/view
+          go vet ./internal/config ./internal/sys ./internal/graph ./internal/icons ./internal/art ./internal/look ./internal/dashboard ./internal/ha ./internal/view
+      - name: Build LVGL and test headless UI
+        run: |
+          make MODE=headless lvgl
+          PKG_CONFIG_PATH="$PWD/build/headless/install/lib/pkgconfig" go test -race ./...
+          PKG_CONFIG_PATH="$PWD/build/headless/install/lib/pkgconfig" go vet ./...
+      - name: Build kiosk (DRM software), kiosk-egl, and desktop (SDL2)
+        run: |
+          make MODE=kiosk build
+          make MODE=kiosk-egl build
+          make MODE=desktop build

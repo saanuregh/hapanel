@@ -20,7 +20,6 @@ its toolchain.
 import argparse
 import concurrent.futures
 import io
-import json
 import os
 import pathlib
 import shutil
@@ -60,38 +59,30 @@ def run(command, **options):
     return subprocess.run(command, check=True, text=True, **options)
 
 
-def build(source: pathlib.Path) -> str:
-    """Builds the screenshot example in `source`; returns the program's path."""
-    cargo_cmd = [
-        "cargo",
-        "build",
-        "--no-default-features",
-        "--example",
-        "screenshot",
-        "--message-format=json",
-    ]
-    cmd = (
-        cargo_cmd
-        if shutil.which("cargo")
-        else ["nix", "develop", f"git+file://{REPO}", "-c", *cargo_cmd]
+def build(source: pathlib.Path, out_bin: pathlib.Path) -> str:
+    """Builds cmd/screenshot in `source` into `out_bin`; returns the program's path."""
+    go_cmd = ["go", "build", "-o", str(out_bin), "./cmd/screenshot"]
+    has_env = (
+        shutil.which("go") is not None
+        and shutil.which("pkg-config") is not None
+        and subprocess.run(
+            ["pkg-config", "--exists", "lvgl"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
     )
-    output = run(cmd, cwd=source, stdout=subprocess.PIPE).stdout
-    for line in output.splitlines():
-        message = json.loads(line)
-        if (
-            message.get("reason") == "compiler-artifact"
-            and message["target"]["name"] == "screenshot"
-            and message.get("executable")
-        ):
-            return message["executable"]
-    sys.exit(f"no screenshot program built in {source}")
+    cmd = go_cmd if has_env else ["nix", "develop", f"git+file://{REPO}", "-c", *go_cmd]
+    run(cmd, cwd=source)
+    return str(out_bin)
 
 
 def render(source: pathlib.Path, out: pathlib.Path) -> None:
-    program = build(source)
     out.mkdir(parents=True, exist_ok=True)
     environment = {**os.environ, "TZ": "UTC", "SCREENSHOT_NOW": fixture.NOW.isoformat()}
     with tempfile.TemporaryDirectory() as data:
+        program = build(source, pathlib.Path(data) / "screenshot")
         fixture.write(pathlib.Path(data))
         # Each screen is its own process on the mocked clock, so they can all run at once.
         with concurrent.futures.ThreadPoolExecutor() as pool:
@@ -229,10 +220,10 @@ def checkout(ref: str, into: pathlib.Path) -> pathlib.Path:
     ).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
         files.extractall(into, filter="data")
-    if "SCREENSHOT_NOW" not in (into / "examples" / "screenshot.rs").read_text():
+    shot = into / "cmd" / "screenshot" / "main.go"
+    if not shot.exists() or "SCREENSHOT_NOW" not in shot.read_text():
         sys.exit(
-            f"{ref} predates SCREENSHOT_NOW: its pictures follow the real clock, so they"
-            " cannot be compared"
+            f"{ref} predates Go cmd/screenshot with SCREENSHOT_NOW and cannot be compared"
         )
     return into
 

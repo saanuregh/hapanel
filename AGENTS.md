@@ -1,36 +1,38 @@
 # Working on hapanel
 
-`hapanel` is a native full-screen Home Assistant wall panel kiosk written in Rust and Slint.
+`hapanel` is a native full-screen Home Assistant wall panel kiosk written in Go and LVGL `v9.6.0`.
 
-## Layout & design rules
+## Architecture & design rules
 
-- Single-column portrait layout (`preferred-width: 432px`, `preferred-height: 898px` for desktop
-  preview; full-screen scaled by `SLINT_SCALE_FACTOR` on LinuxKMS).
-- Text sizes come from `Theme.text-caption` … `Theme.text-display` in `ui/theme.slint`, never
-  literals (except icon glyphs and clock digits). Small text is no dimmer than `Theme.muted`.
-- Dark theme only. Colours come from `Theme`, except component artwork (weather sky, analog clock).
-- Every user action goes through the `Actions` global (`ui/actions.slint`), which counts touches for
-  the idle/rest timers, and Rust handles its callbacks.
-- Kinds and options are Slint enums in `ui/data.slint`, used directly from Rust.
-- On the GPU renderer (`femtovg`), the screen redraws in full on every frame, so the page must stay
-  still at rest: stop timers when done and update list models in place (`format::update_in_place`).
-- Avoid rounded `clip`, opacity layers, and drop shadows: each allocates a GPU texture and can
-  exhaust memory on constrained devices (`MemoryMax=256M`).
-- Slint traps: `row` is reserved; a component root cannot take a transform; `stop()` then `start()`
-  on a `Timer` in one handler does nothing (use `restart()` on a running timer); since edition 1.19
-  an `if`/`for` child counts toward its parent's size.
+- Single-column portrait layout (`432x898` logical; scaled by `HAPANEL_SCALE_FACTOR` / `--scale` /
+  `scale_factor`).
+- **Only `internal/ui` imports `"C"`:** All other 9 packages under `internal/` (`config`, `sys`,
+  `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `view`) are pure Go and test under
+  `CGO_ENABLED=0 go test` + `go test -race`.
+- **Unidirectional Cgo boundary:** Zero `//export` C→Go callbacks. C pushes user actions into a
+  64-entry event ring buffer drained by Go *after* `lv_timer_handler()` returns. C never retains
+  Go pointers past function return; persistent C data is freed in `LV_EVENT_DELETE`.
+- **Single OS-locked UI thread (`runtime.LockOSThread()`, `LV_USE_OS=LV_OS_NONE`):** Go goroutines
+  wake the UI thread via an `eventfd` mailbox (`internal/ui/ui.go`). Kiosk DRM uses direct
+  `libinput_udev` (`seat0`) + `LV_INDEV_MODE_EVENT` in one `poll()` loop for 0% idle CPU.
+- **LVGL v9.6.0 renderer guard:** Keep `LV_USE_DRAW_OPENGLES 0` and `LV_USE_DRAW_NANOVG 0` in
+  `internal/ui/lv_conf.h` (both break ThorVG vectors / 3-stop gradients / partial redraw). Both
+  `hapanel` (`FBDEV`) and `hapanel-egl` (`EGL`) render via `LV_USE_DRAW_SW` + `LV_USE_THORVG` +
+  `LV_USE_FREETYPE` (with `memfd_create` embedded fonts) for 100% pixel parity with `headless`.
+- **Dark theme only:** Colours and type scale come from `internal/ui/theme.c` (`UI_COL_*` /
+  `UI_TEXT_*`), never arbitrary literals (except component artwork: weather sky, analog clock).
+- Keep source files under ~600 lines.
 
 ## Build, test, and screenshots
 
 ```sh
-SLINT_EMIT_DEBUG_INFO=1 cargo test --no-default-features
-cargo clippy --all-targets -- -D warnings
-cargo clippy --no-default-features --features desktop --all-targets -- -D warnings
+nix develop -c go test -race ./...
+nix develop -c go vet ./...
 nix fmt
 nix flake check -L
 ```
 
-After UI changes, compare deterministic renders against `HEAD`:
+After UI changes, compare deterministic 19-screen renders against `HEAD`:
 
 ```sh
 python3 examples/screens.py diff /tmp/hapanel-diff

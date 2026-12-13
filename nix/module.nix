@@ -26,6 +26,11 @@ let
   configFile = tomlFormat.generate "hapanel.toml" configData;
   explicitBacklight = cfg.backlight.enable && cfg.backlight.device != "auto";
   autoBacklight = cfg.backlight.enable && cfg.backlight.device == "auto";
+  defaultPkg =
+    if cfg.renderer == "egl" then
+      self.packages.${pkgs.stdenv.hostPlatform.system}.hapanel-egl
+    else
+      self.packages.${pkgs.stdenv.hostPlatform.system}.hapanel;
 in
 {
   options.services.hapanel = {
@@ -33,8 +38,8 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.hapanel;
-      defaultText = lib.literalExpression "hapanel.packages.\${pkgs.stdenv.hostPlatform.system}.hapanel";
+      default = defaultPkg;
+      defaultText = lib.literalExpression "hapanel.packages.\${pkgs.stdenv.hostPlatform.system}.hapanel (or hapanel-egl when renderer == \"egl\")";
       description = "The hapanel package to run.";
     };
 
@@ -62,18 +67,18 @@ in
 
     renderer = lib.mkOption {
       type = lib.types.enum [
-        "femtovg"
         "software"
+        "egl"
       ];
-      default = "femtovg";
-      description = "Slint LinuxKMS renderer backend (`femtovg` for GPU, `software` for CPU).";
+      default = "software";
+      description = "LVGL Linux DRM renderer backend (`software` dumb buffers, or `egl` OpenGL ES + GBM).";
     };
 
     scaleFactor = lib.mkOption {
       type = lib.types.nullOr lib.types.float;
       default = null;
       example = 2.5;
-      description = "Optional Slint logical scale factor (`SLINT_SCALE_FACTOR`).";
+      description = "Optional logical UI scale factor (`HAPANEL_SCALE_FACTOR`).";
     };
 
     stats = lib.mkOption {
@@ -140,7 +145,7 @@ in
       }
     ];
 
-    hardware.graphics.enable = lib.mkDefault (cfg.renderer == "femtovg");
+    hardware.graphics.enable = lib.mkDefault (cfg.renderer == "egl");
 
     services.udev.extraRules = lib.mkIf cfg.backlight.enable ''
       ACTION=="add", SUBSYSTEM=="backlight", RUN+="${pkgs.coreutils}/bin/chgrp video /sys$devpath/brightness", RUN+="${pkgs.coreutils}/bin/chmod g+w /sys$devpath/brightness"
@@ -154,12 +159,8 @@ in
       unitConfig = {
         ConditionPathExists = cfg.tokenFile;
       };
-      environment = {
-        SLINT_BACKEND = "linuxkms-${cfg.renderer}";
-        XDG_CACHE_HOME = "/var/cache/hapanel";
-      }
-      // lib.optionalAttrs (cfg.scaleFactor != null) {
-        SLINT_SCALE_FACTOR = toString cfg.scaleFactor;
+      environment = lib.optionalAttrs (cfg.scaleFactor != null) {
+        HAPANEL_SCALE_FACTOR = builtins.toJSON cfg.scaleFactor;
       };
       serviceConfig = {
         Type = "notify";
@@ -174,7 +175,6 @@ in
           "render"
           "input"
         ];
-        CacheDirectory = "hapanel";
         PrivateDevices = true;
         BindPaths = [
           "/dev/dri"
