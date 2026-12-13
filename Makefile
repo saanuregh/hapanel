@@ -1,4 +1,5 @@
 LVGL_VER := 9.6.0
+VERSION ?= 0.1.0
 MODE ?= kiosk
 ARCH ?= $(shell dpkg --print-architecture 2>/dev/null || go env GOARCH)
 BUILD := build/$(MODE)
@@ -56,10 +57,10 @@ $(BUILD)/install/lib/pkgconfig/lvgl.pc: $(BUILD)/lvgl-src internal/ui/lv_conf.h
 
 build: lvgl
 	PKG_CONFIG_PATH=$(CURDIR)/$(BUILD)/install/lib/pkgconfig \
-	  go build -ldflags="-s -w" -o $(BUILD)/hapanel ./cmd/hapanel
+	  go build -ldflags="-s -w -X github.com/saanuregh/hapanel/internal/config.Version=$(VERSION)" -o $(BUILD)/hapanel ./cmd/hapanel
 
 deb: build
-	ARCH=$(ARCH) BIN=$(BUILD)/hapanel nfpm package --packager deb --target build/
+	ARCH=$(ARCH) VERSION=$(VERSION) BIN=$(BUILD)/hapanel nfpm package --packager deb --target build/
 
 test:
 	CGO_ENABLED=0 go test $(PURE_PKGS)
