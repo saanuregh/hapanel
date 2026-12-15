@@ -165,12 +165,14 @@
               explicitCfg.services.hapanel.renderer == "software"
               && explicitCfg.services.hapanel.package.pname == "hapanel"
               && !explicitCfg.hardware.graphics.enable
+              && explicitSvc.serviceConfig.MemoryMax == "256M"
               && explicitSvc.environment.HAPANEL_SCALE_FACTOR == "2.5"
               && !(explicitSvc.environment ? SLINT_BACKEND)
               && !(explicitSvc.environment ? SLINT_SCALE_FACTOR);
             "egl renderer selects hapanel-egl and enables hardware.graphics" =
               autoCfg.services.hapanel.package.pname == "hapanel-egl"
               && autoCfg.hardware.graphics.enable
+              && autoSvc.serviceConfig.MemoryMax == "512M"
               && autoSvc.serviceConfig.CacheDirectory == "hapanel"
               && autoSvc.environment.XDG_CACHE_HOME == "/var/cache/hapanel"
               && !(explicitSvc.serviceConfig ? CacheDirectory)

@@ -210,7 +210,7 @@ in
         RestrictRealtime = true;
         LockPersonality = true;
         SystemCallArchitectures = "native";
-        MemoryMax = lib.mkDefault "256M";
+        MemoryMax = lib.mkDefault (if cfg.renderer == "egl" then "512M" else "256M");
       }
       // lib.optionalAttrs (cfg.renderer == "egl") {
         CacheDirectory = "hapanel";
