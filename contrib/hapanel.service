@@ -16,6 +16,7 @@ RestartSec=2
 
 LoadCredential=ha-token:/etc/hapanel/token
 DynamicUser=true
+StateDirectory=hapanel
 SupplementaryGroups=video render input
 
 PrivateDevices=true

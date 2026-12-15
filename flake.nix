@@ -123,7 +123,7 @@
                   services.hapanel = {
                     enable = true;
                     url = "https://ha.example.com";
-                    tokenFile = "/var/lib/hapanel/ha-token";
+                    tokenFile = "/var/lib/panel/ha-token";
                   }
                   // hapanelExtra;
                 }
@@ -183,6 +183,9 @@
                 }
               ];
           zeroVolAudioCfg = evalModule {
+            # Use a lightweight package so nixos-module can inspect the generated hapanel.toml
+            # without building the Go binary.
+            package = pkgs.bash;
             audio = {
               enable = true;
               volume = 0;
@@ -200,11 +203,16 @@
           pipewireConfigFile = nixpkgs.lib.last (
             nixpkgs.lib.splitString " --config " pipewireSvc.serviceConfig.ExecStart
           );
+          zeroVolAudioConfigFile = nixpkgs.lib.last (
+            nixpkgs.lib.splitString " --config " zeroVolAudioSvc.serviceConfig.ExecStart
+          );
           refuses = extra: !(builtins.tryEval (evalModule extra).system.build.toplevel.drvPath).success;
           expectations = {
             "token loaded via LoadCredential only" =
-              explicitSvc.serviceConfig.LoadCredential == "ha-token:/var/lib/hapanel/ha-token"
+              explicitSvc.serviceConfig.LoadCredential == "ha-token:/var/lib/panel/ha-token"
               && !(explicitSvc.environment ? HAPANEL_TOKEN_FILE);
+            "service declares StateDirectory for persistent runtime state" =
+              explicitSvc.serviceConfig.StateDirectory == "hapanel";
             "getty@tty1 disabled by default" =
               !explicitCfg.systemd.services."getty@tty1".enable
               && !explicitCfg.systemd.services."autovt@tty1".enable;
@@ -262,12 +270,19 @@
               && builtins.elem "char-alsa rw" pipewireNoAlsaSvc.serviceConfig.DeviceAllow
               && !(builtins.elem "pipewire" pipewireNoAlsaSvc.serviceConfig.SupplementaryGroups)
               && !(pipewireNoAlsaSvc.environment ? PIPEWIRE_RUNTIME_DIR);
-            "audio with volume = 0 keeps audio sandboxing closed" =
-              !(builtins.elem "pipewire" zeroVolAudioSvc.serviceConfig.SupplementaryGroups)
-              && !(builtins.elem "audio" zeroVolAudioSvc.serviceConfig.SupplementaryGroups)
-              && !(builtins.elem "/dev/snd" zeroVolAudioSvc.serviceConfig.BindPaths)
-              && !(builtins.elem "char-alsa rw" zeroVolAudioSvc.serviceConfig.DeviceAllow);
+            "audio with volume = 0 keeps audio sandboxing open for live unmute" =
+              builtins.elem "audio" zeroVolAudioSvc.serviceConfig.SupplementaryGroups
+              && builtins.elem "/dev/snd" zeroVolAudioSvc.serviceConfig.BindPaths
+              && builtins.elem "char-alsa rw" zeroVolAudioSvc.serviceConfig.DeviceAllow
+              && !(builtins.elem "pipewire" zeroVolAudioSvc.serviceConfig.SupplementaryGroups)
+              && !(zeroVolAudioSvc.environment ? PIPEWIRE_RUNTIME_DIR);
             "refuses /nix/store tokenFile" = refuses { tokenFile = "/nix/store/fake-token"; };
+            "refuses tokenFile under StateDirectory" = refuses {
+              tokenFile = "/var/lib/hapanel/ha-token";
+            };
+            "refuses tokenFile under private StateDirectory" = refuses {
+              tokenFile = "/var/lib/private/hapanel/ha-token";
+            };
             "refuses nightPercent > dayPercent" = refuses {
               backlight = {
                 enable = true;
@@ -314,6 +329,9 @@
             grep -Fxq 'device = "default"' "$config_file" || { echo "FAIL: missing audio.device in hapanel.toml"; exit 1; }
             grep -Fxq 'volume = 40' "$config_file" || { echo "FAIL: missing audio.volume in hapanel.toml"; exit 1; }
             grep -Fxq 'mute_at_night = true' "$config_file" || { echo "FAIL: missing audio.mute_at_night in hapanel.toml"; exit 1; }
+            zero_vol_config_file=${nixpkgs.lib.escapeShellArg zeroVolAudioConfigFile}
+            grep -Fxq '[audio]' "$zero_vol_config_file" || { echo "FAIL: missing [audio] in zero-volume hapanel.toml"; exit 1; }
+            grep -Fxq 'volume = 0' "$zero_vol_config_file" || { echo "FAIL: missing audio.volume = 0 in zero-volume hapanel.toml"; exit 1; }
             touch $out
           '';
         }

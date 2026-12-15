@@ -17,6 +17,19 @@ static uint32_t sdl_tick_ms(void) {
     return (uint32_t)SDL_GetTicks();
 }
 
+static int SDLCALL sdl_event_filter(void *userdata, SDL_Event *ev) {
+    (void)userdata;
+    if (ev && ev->type == SDL_KEYDOWN &&
+        (ev->key.keysym.sym == SDLK_VOLUMEUP || ev->key.keysym.sym == SDLK_VOLUMEDOWN)) {
+        if (ev->key.repeat == 0) {
+            ui_push_volume_step(ev->key.keysym.sym == SDLK_VOLUMEUP ? 1 : -1);
+            ui_backend_wake();
+        }
+        return 0;
+    }
+    return 1;
+}
+
 lv_display_t *ui_backend_init(int width, int height, int wake_fd) {
     (void)wake_fd;
     lv_tick_set_cb(sdl_tick_ms);
@@ -31,10 +44,12 @@ lv_display_t *ui_backend_init(int width, int height, int wake_fd) {
 
     g_sdl.disp = disp;
     g_sdl.wake_event = SDL_RegisterEvents(1);
+    SDL_SetEventFilter(sdl_event_filter, NULL);
     return disp;
 }
 
 void ui_backend_destroy(void) {
+    SDL_SetEventFilter(NULL, NULL);
     g_sdl.disp = NULL;
 }
 
@@ -86,6 +101,10 @@ void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed) {
     (void)x;
     (void)y;
     (void)pressed;
+}
+
+void hapanel_ui_headless_volume_key(int delta) {
+    (void)delta;
 }
 
 #endif /* LV_USE_SDL */

@@ -52,6 +52,37 @@
 /* MDI UTF-8 glyphs used by chrome */
 #define UI_MDI_ALERT        "\xF3\xB0\x96\xAA" /* U+F05AA wifi-off */
 #define UI_MDI_ERROR        "\xF3\xB0\x80\xA8" /* U+F0028 alert-circle */
+#define UI_MDI_VOL_HIGH     "\xF3\xB0\x95\xBE" /* U+F057E volume-high */
+#define UI_MDI_VOL_MED      "\xF3\xB0\x96\x80" /* U+F0580 volume-medium */
+#define UI_MDI_VOL_LOW      "\xF3\xB0\x95\xBF" /* U+F057F volume-low */
+#define UI_MDI_VOL_OFF      "\xF3\xB0\x96\x81" /* U+F0581 volume-off */
+#define UI_MDI_NIGHT        "\xF3\xB0\x96\x94" /* U+F0594 weather-night */
+
+static inline int ui_clamp_volume(int vol) {
+    if (vol < 0) return 0;
+    if (vol > 100) return 100;
+    return vol;
+}
+
+static inline const char *ui_volume_glyph(int vol, bool night_muted) {
+    if (night_muted || vol <= 0) {
+        return UI_MDI_VOL_OFF;
+    }
+    if (vol <= 33) {
+        return UI_MDI_VOL_LOW;
+    }
+    if (vol <= 66) {
+        return UI_MDI_VOL_MED;
+    }
+    return UI_MDI_VOL_HIGH;
+}
+
+static inline ui_rgb_t ui_volume_icon_color(int vol, bool night_muted) {
+    if (night_muted) {
+        return UI_COL_WARN;
+    }
+    return vol > 0 ? UI_COL_BRIGHT : UI_COL_MUTED;
+}
 
 /* Scaling helper: logical px -> device px */
 static inline int32_t ui_S(float scale, float logical) {
@@ -144,6 +175,9 @@ void ui_push_tap(int page, int section, int card);
 void ui_push_hold(int page, int section, int card);
 void ui_push_hold_entity(const char *entity);
 void ui_push_card_action(int page, int section, int card, const char *name, const char *value);
+void ui_push_volume_set(int vol);
+void ui_push_volume_step(int delta);
+void ui_push_volume_toggle_mute(void);
 
 float ui_motion_t(void);
 
@@ -240,6 +274,11 @@ void ui_card_todo_update(lv_obj_t *obj, const ui_todo_t *t);
 
 lv_obj_t *ui_stats_page_create(lv_obj_t *parent, int32_t width);
 void ui_stats_page_update(lv_obj_t *obj, const ui_stat_tile_t *tiles, int count);
+void ui_stats_page_set_audio(lv_obj_t *obj, bool enabled, int volume, bool night_muted);
+
+lv_obj_t *ui_volume_hud_create(lv_obj_t *parent);
+void ui_volume_hud_set(lv_obj_t *hud, bool visible, int volume, bool night_muted);
+void ui_volume_hud_set_status_offset(lv_obj_t *hud, bool status_visible);
 
 lv_obj_t *ui_sheet_create(lv_obj_t *parent);
 void ui_sheet_update(lv_obj_t *obj, bool open, const ui_sheet_t *s);

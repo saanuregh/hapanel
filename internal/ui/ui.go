@@ -277,6 +277,14 @@ func (p *Panel) SetBrightness(bright bool) {
 	}
 }
 
+func (p *Panel) SetAudioVolume(enabled bool, volume uint8, nightMuted bool) {
+	C.hapanel_ui_set_audio_volume(C.bool(enabled), C.int(volume), C.bool(nightMuted))
+}
+
+func (p *Panel) SetVolumeHUD(visible bool, volume uint8, nightMuted bool) {
+	C.hapanel_ui_set_volume_hud(C.bool(visible), C.int(volume), C.bool(nightMuted))
+}
+
 // PollEvents drains all queued UI events from the C ring buffer.
 func (p *Panel) PollEvents() []view.Event {
 	var out []view.Event
@@ -409,4 +417,8 @@ func (p *Panel) stepOnce() uint32 {
 
 func (p *Panel) pointer(x, y int32, pressed bool) {
 	C.hapanel_ui_headless_pointer(C.int32_t(x), C.int32_t(y), C.bool(pressed))
+}
+
+func (p *Panel) volumeKey(delta int) {
+	C.hapanel_ui_headless_volume_key(C.int(delta))
 }

@@ -24,7 +24,7 @@ let
       night_percent = cfg.backlight.nightPercent;
     };
   }
-  // lib.optionalAttrs (cfg.audio.enable && cfg.audio.volume > 0) {
+  // lib.optionalAttrs cfg.audio.enable {
     audio = {
       device = cfg.audio.device;
       volume = cfg.audio.volume;
@@ -34,13 +34,12 @@ let
   configFile = tomlFormat.generate "hapanel.toml" configData;
   explicitBacklight = cfg.backlight.enable && cfg.backlight.device != "auto";
   autoBacklight = cfg.backlight.enable && cfg.backlight.device == "auto";
-  audioActive = cfg.audio.enable && cfg.audio.volume > 0;
   useSystemPipeWire =
-    audioActive
+    cfg.audio.enable
     && config.services.pipewire.enable
     && config.services.pipewire.systemWide
     && config.services.pipewire.alsa.enable;
-  useDirectAlsa = audioActive && !useSystemPipeWire;
+  useDirectAlsa = cfg.audio.enable && !useSystemPipeWire;
   defaultPkg =
     if cfg.renderer == "egl" then
       self.packages.${pkgs.stdenv.hostPlatform.system}.hapanel-egl
@@ -66,7 +65,7 @@ in
 
     tokenFile = lib.mkOption {
       type = lib.types.str;
-      example = "/var/lib/hapanel/ha-token";
+      example = "/var/lib/panel/ha-token";
       description = ''
         Absolute path on the host to a file containing the Home Assistant long-lived access token.
         Loaded via systemd LoadCredential so it never enters the Nix store or service environment.
@@ -160,7 +159,11 @@ in
       volume = lib.mkOption {
         type = lib.types.ints.between 0 100;
         default = 40;
-        description = "Audio feedback volume percentage (0..=100).";
+        description = ''
+          Initial audio feedback volume percentage (0..=100). Live changes made via the Stats page
+          slider or hardware volume keys are persisted in `/var/lib/hapanel/state.json` and take
+          precedence over this value on subsequent starts unless overridden via CLI/env.
+        '';
       };
 
       muteAtNight = lib.mkOption {
@@ -180,8 +183,12 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = lib.hasPrefix "/" cfg.tokenFile && !(lib.hasPrefix "/nix/store/" cfg.tokenFile);
-        message = "services.hapanel.tokenFile must be an absolute host path outside /nix/store.";
+        assertion =
+          lib.hasPrefix "/" cfg.tokenFile
+          && !(lib.hasPrefix "/nix/store/" cfg.tokenFile)
+          && !(lib.hasPrefix "/var/lib/hapanel/" cfg.tokenFile)
+          && !(lib.hasPrefix "/var/lib/private/hapanel/" cfg.tokenFile);
+        message = "services.hapanel.tokenFile must be an absolute host path outside /nix/store and /var/lib/(private/)hapanel (reserved for StateDirectory=hapanel).";
       }
       {
         assertion = !cfg.backlight.enable || cfg.backlight.nightPercent <= cfg.backlight.dayPercent;
@@ -241,6 +248,7 @@ in
         RestartSec = 2;
         LoadCredential = "ha-token:${cfg.tokenFile}";
         DynamicUser = true;
+        StateDirectory = "hapanel";
         SupplementaryGroups = [
           "video"
           "render"

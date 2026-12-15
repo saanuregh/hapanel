@@ -123,9 +123,43 @@ func run(cfg config.Config, token string) error {
 
 	var audio *feedback.Audio
 	muteAtNight := false
+	var audioOpt view.Option
 	if cfg.Audio != nil {
-		audio = feedback.OpenAudio(cfg.Audio.Device, cfg.Audio.Volume)
+		statePath := config.StatePath(os.LookupEnv)
+		saved, _, stateErr := config.LoadState(statePath)
+		if stateErr != nil {
+			fmt.Fprintf(os.Stderr, "hapanel: %v\n", stateErr)
+		}
+		startVol := cfg.Audio.Volume
+		if !cfg.Audio.VolumeExplicit && saved.AudioVolume != nil {
+			startVol = *saved.AudioVolume
+		}
+		var startUnmute uint8
+		if saved.AudioUnmuteVolume != nil {
+			startUnmute = *saved.AudioUnmuteVolume
+		} else if startVol > 0 {
+			startUnmute = startVol
+		} else {
+			startUnmute = cfg.Audio.Volume
+		}
+		audio = feedback.OpenAudio(cfg.Audio.Device, startVol)
 		muteAtNight = cfg.Audio.MuteAtNight
+		var lastSaveErr string
+		audioOpt = view.WithAudioVolume(startVol, startUnmute, muteAtNight, func(vol, unmute uint8) {
+			st := config.State{
+				AudioVolume:       &vol,
+				AudioUnmuteVolume: &unmute,
+			}
+			if err := config.SaveState(statePath, st); err != nil {
+				msg := err.Error()
+				if msg != lastSaveErr {
+					lastSaveErr = msg
+					fmt.Fprintf(os.Stderr, "hapanel: %v\n", err)
+				}
+			} else {
+				lastSaveErr = ""
+			}
+		})
 	}
 
 	var fb *feedback.Coordinator
@@ -160,6 +194,9 @@ func run(cfg config.Config, token string) error {
 	if fb != nil {
 		opts = append(opts, view.WithFeedback(fb))
 	}
+	if audioOpt != nil {
+		opts = append(opts, audioOpt)
+	}
 	if interval, ok := sys.WatchdogInterval(); ok {
 		opts = append(opts, view.WithWatchdog(interval, func() {
 			sys.Notify("WATCHDOG=1")
@@ -168,10 +205,11 @@ func run(cfg config.Config, token string) error {
 
 	cmds := make(chan ha.Command, 16)
 	ctrl := view.NewController(panel, cmds, opts...)
+	defer ctrl.FlushState()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	var wg sync.WaitGroup
-	// Defers run LIFO: cancel context -> wait for ha.Run -> panel.Close() -> fb.Close() / backlight.Close().
+	// Defers run LIFO: cancel context -> wait for ha.Run -> FlushState -> panel.Close() -> fb.Close() / backlight.Close().
 	defer wg.Wait()
 	defer cancel()
 

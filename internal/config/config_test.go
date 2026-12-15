@@ -390,7 +390,7 @@ func TestLoadHapticsAndAudioConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty [audio] unexpected error: %v", err)
 	}
-	wantDefaultAudio := AudioConfig{Device: "default", Volume: 40, MuteAtNight: true}
+	wantDefaultAudio := AudioConfig{Device: "default", Volume: 40, VolumeExplicit: false, MuteAtNight: true}
 	if act.Config.Audio == nil || *act.Config.Audio != wantDefaultAudio {
 		t.Errorf("empty [audio] = %+v, want %+v", act.Config.Audio, wantDefaultAudio)
 	}
@@ -400,7 +400,7 @@ func TestLoadHapticsAndAudioConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--audio unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "plughw:0,0", Volume: 40, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "plughw:0,0", Volume: 40, VolumeExplicit: false, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("--audio = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -408,7 +408,7 @@ func TestLoadHapticsAndAudioConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--audio-volume 0 unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "default", Volume: 0, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "default", Volume: 0, VolumeExplicit: true, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("--audio-volume 0 = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -416,7 +416,7 @@ func TestLoadHapticsAndAudioConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--audio-mute-at-night unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "default", Volume: 40, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "default", Volume: 40, VolumeExplicit: false, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("--audio-mute-at-night = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -424,7 +424,7 @@ func TestLoadHapticsAndAudioConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HAPANEL_AUDIO_VOLUME unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "default", Volume: 75, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "default", Volume: 75, VolumeExplicit: true, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("HAPANEL_AUDIO_VOLUME = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -432,7 +432,7 @@ func TestLoadHapticsAndAudioConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HAPANEL_AUDIO_MUTE_AT_NIGHT unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "default", Volume: 40, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "default", Volume: 40, VolumeExplicit: false, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("HAPANEL_AUDIO_MUTE_AT_NIGHT = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -448,7 +448,7 @@ mute_at_night = false
 	if err != nil {
 		t.Fatalf("TOML audio unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "toml-dev", Volume: 25, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "toml-dev", Volume: 25, VolumeExplicit: false, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("TOML audio = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -464,7 +464,7 @@ mute_at_night = false
 	if err != nil {
 		t.Fatalf("env audio unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "env-dev", Volume: 55, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "env-dev", Volume: 55, VolumeExplicit: true, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("env audio = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -480,7 +480,7 @@ mute_at_night = false
 	if err != nil {
 		t.Fatalf("CLI audio unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "cli-dev", Volume: 85, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "cli-dev", Volume: 85, VolumeExplicit: true, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("CLI audio = %+v, want %+v", act.Config.Audio, want)
 	}
 
@@ -544,7 +544,7 @@ mute_at_night = false
 	if err != nil {
 		t.Fatalf("CLI audio default override unexpected error: %v", err)
 	}
-	if want := (AudioConfig{Device: "default", Volume: 50, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+	if want := (AudioConfig{Device: "default", Volume: 50, VolumeExplicit: false, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
 		t.Errorf("CLI audio default override = %+v, want %+v", act.Config.Audio, want)
 	}
 

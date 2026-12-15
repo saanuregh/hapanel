@@ -19,10 +19,11 @@ const (
 	cueCount
 )
 
-// Player plays semantic UI feedback cues and tracks night-mode muting.
+// Player plays semantic UI feedback cues and tracks night-mode muting and audio volume.
 type Player interface {
 	Play(Cue)
 	SetNight(bool)
+	SetVolume(volume uint8)
 }
 
 // Coordinator fans out cues to optional haptic and audio backends while
@@ -64,6 +65,14 @@ func (c *Coordinator) SetNight(night bool) {
 		return
 	}
 	c.night.Store(night)
+}
+
+// SetVolume updates the live audio output volume (0..100).
+func (c *Coordinator) SetVolume(volume uint8) {
+	if c == nil || c.audio == nil {
+		return
+	}
+	c.audio.SetVolume(volume)
 }
 
 // Close shuts down both backends cleanly and waits for worker goroutines to exit.

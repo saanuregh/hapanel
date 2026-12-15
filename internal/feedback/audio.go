@@ -3,6 +3,7 @@ package feedback
 import (
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,11 +29,16 @@ type pcmSink interface {
 	Open(device string) (pcmStream, error)
 }
 
+// toneSet holds one pre-rendered PCM buffer per semantic cue.
+type toneSet [cueCount][]int16
+
 // Audio plays pre-rendered PCM feedback tones on an open-on-demand burst mixer.
 type Audio struct {
 	sink   pcmSink
 	device string
-	tones  [cueCount][]int16
+	volMu  sync.Mutex
+	vol    uint8 // guarded by volMu
+	tones  atomic.Pointer[toneSet]
 	now    func() time.Time
 	logf   func(format string, args ...any)
 
@@ -43,36 +49,77 @@ type Audio struct {
 }
 
 // OpenAudio creates an open-on-demand audio worker for the given ALSA device
-// and master volume (0..100). Returns nil immediately when volume == 0 so no
-// goroutine or audio device is ever woken for silence.
+// and master volume (0..100). Always returns a live *Audio (even when volume == 0)
+// so live SetVolume calls can unmute without reopening the worker; while muted,
+// Play returns immediately without waking the worker or audio device.
 func OpenAudio(device string, volume uint8) *Audio {
-	if volume == 0 {
-		return nil
-	}
+	return openAudio(alsaPCMSink{}, device, volume, time.Now)
+}
+
+func openAudio(sink pcmSink, device string, volume uint8, now func() time.Time) *Audio {
 	if device == "" {
 		device = "default"
 	}
-	return newAudio(alsaPCMSink{}, device, RenderTones(volume), time.Now)
+	if volume > 100 {
+		volume = 100
+	}
+	var ts *toneSet
+	if volume > 0 {
+		rendered := toneSet(RenderTones(volume))
+		ts = &rendered
+	}
+	return newAudioWithState(sink, device, volume, ts, now)
 }
 
 func newAudio(sink pcmSink, device string, tones [cueCount][]int16, now func() time.Time) *Audio {
+	ts := toneSet(tones)
+	return newAudioWithState(sink, device, 100, &ts, now)
+}
+
+func newAudioWithState(sink pcmSink, device string, volume uint8, tones *toneSet, now func() time.Time) *Audio {
 	a := &Audio{
 		sink:   sink,
 		device: device,
-		tones:  tones,
 		now:    now,
 		logf:   stderrLogf,
 		ch:     make(chan Cue, 16),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
 	}
+	if volume > 0 && tones != nil {
+		a.vol = volume
+		a.tones.Store(tones)
+	}
 	go a.run()
 	return a
 }
 
+// SetVolume updates the live audio output volume (0..100) without blocking active
+// playback. In-flight voices finish cleanly; newly queued cues use the new level.
+func (a *Audio) SetVolume(volume uint8) {
+	if a == nil {
+		return
+	}
+	if volume > 100 {
+		volume = 100
+	}
+	a.volMu.Lock()
+	defer a.volMu.Unlock()
+	if volume == a.vol {
+		return
+	}
+	a.vol = volume
+	if volume == 0 {
+		a.tones.Store(nil)
+		return
+	}
+	ts := toneSet(RenderTones(volume))
+	a.tones.Store(&ts)
+}
+
 // Play enqueues a cue for audio playback without blocking.
 func (a *Audio) Play(cue Cue) {
-	if a == nil || cue >= cueCount || isClosed(a.stop) {
+	if a == nil || cue >= cueCount || a.tones.Load() == nil || isClosed(a.stop) {
 		return
 	}
 	select {
@@ -115,7 +162,11 @@ func (a *Audio) run() {
 		if isClosed(a.stop) {
 			return
 		}
-		if firstCue >= cueCount || len(a.tones[firstCue]) == 0 {
+		if firstCue >= cueCount {
+			continue
+		}
+		ts := a.tones.Load()
+		if ts == nil || len(ts[firstCue]) == 0 {
 			continue
 		}
 
@@ -135,7 +186,7 @@ func (a *Audio) run() {
 		}
 
 		cold := lastClosed.IsZero() || now.Sub(lastClosed) > audioWarmWindow
-		aborted, writeErr := a.runBurst(stream, firstCue, cold)
+		aborted, writeErr := a.runBurst(stream, firstCue, ts, cold)
 		if aborted || writeErr != nil {
 			_ = stream.Drop()
 			_ = stream.Close()
@@ -158,7 +209,7 @@ func (a *Audio) run() {
 	}
 }
 
-func (a *Audio) runBurst(stream pcmStream, firstCue Cue, cold bool) (aborted bool, writeErr error) {
+func (a *Audio) runBurst(stream pcmStream, firstCue Cue, firstTones *toneSet, cold bool) (aborted bool, writeErr error) {
 	var chunk [audioChunkFrames]int16
 
 	if cold {
@@ -174,7 +225,7 @@ func (a *Audio) runBurst(stream pcmStream, firstCue Cue, cold bool) (aborted boo
 		}
 	}
 
-	voices := []activeVoice{{pcm: a.tones[firstCue]}}
+	voices := []activeVoice{{pcm: firstTones[firstCue]}}
 	tailWritten := 0
 
 	for {
@@ -187,8 +238,9 @@ func (a *Audio) runBurst(stream pcmStream, firstCue Cue, cold bool) (aborted boo
 		for {
 			select {
 			case c := <-a.ch:
-				if c < cueCount && len(a.tones[c]) > 0 {
-					voices = append(voices, activeVoice{pcm: a.tones[c]})
+				cur := a.tones.Load()
+				if c < cueCount && cur != nil && len(cur[c]) > 0 {
+					voices = append(voices, activeVoice{pcm: cur[c]})
 					tailWritten = 0
 				}
 			default:

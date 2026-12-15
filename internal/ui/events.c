@@ -86,6 +86,26 @@ void ui_push_card_action(int page, int section, int card, const char *name, cons
     ui_push_event(&ev);
 }
 
+void ui_push_volume_set(int vol) {
+    ui_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = UI_EVENT_VOLUME_SET;
+    ev.index = vol;
+    ui_push_event(&ev);
+}
+
+void ui_push_volume_step(int delta) {
+    ui_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.kind = UI_EVENT_VOLUME_STEP;
+    ev.index = delta;
+    ui_push_event(&ev);
+}
+
+void ui_push_volume_toggle_mute(void) {
+    ui_push_simple(UI_EVENT_VOLUME_TOGGLE_MUTE);
+}
+
 int hapanel_ui_poll_event(ui_event_t *out) {
     if (!out || g_ev.ev_count <= 0) {
         return 0;

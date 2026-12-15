@@ -20,6 +20,7 @@ static struct {
     lv_obj_t *fallback_msg_lbl;
     lv_obj_t *pager;
     lv_obj_t *sheet_obj;
+    lv_obj_t *volume_hud;
 
     ui_page_slot_t **pages;
     int page_count;
@@ -29,6 +30,10 @@ static struct {
     lv_obj_t *stats_container;
     lv_obj_t *stats_page;
     bool suppress_scroll_ev;
+
+    bool audio_enabled;
+    int audio_volume;
+    bool audio_night_muted;
 
     char status[128];
     char message[256];
@@ -214,6 +219,9 @@ static void create_stats_slot(void) {
     lv_obj_set_scrollbar_mode(g_app.stats_container, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_scroll_chain_hor(g_app.stats_container, true);
     g_app.stats_page = ui_stats_page_create(g_app.stats_container, g_app.width);
+    if (g_app.audio_enabled) {
+        ui_stats_page_set_audio(g_app.stats_page, true, g_app.audio_volume, g_app.audio_night_muted);
+    }
 }
 
 int hapanel_ui_init(int width, int height, float scale,
@@ -344,6 +352,7 @@ int hapanel_ui_init(int width, int height, float scale,
     if (g_app.sheet_obj) {
         lv_obj_set_hidden(g_app.sheet_obj, true);
     }
+    g_app.volume_hud = ui_volume_hud_create(lv_layer_top());
 
     g_app.motion_timer = lv_timer_create(motion_timer_cb, 33u, NULL);
     lv_timer_pause(g_app.motion_timer);
@@ -370,6 +379,11 @@ void hapanel_ui_destroy(void) {
         g_app.motion_timer = NULL;
     }
     free_all_pages();
+    if (g_app.volume_hud) {
+        lv_anim_delete(g_app.volume_hud, NULL);
+        lv_obj_delete(g_app.volume_hud);
+        g_app.volume_hud = NULL;
+    }
     if (g_app.scr) {
         lv_obj_clean(g_app.scr);
     }
@@ -477,6 +491,7 @@ void hapanel_ui_set_status(const char *status, const char *message) {
         ui_set_label_text(g_app.status_lbl, g_app.status);
     }
     lv_obj_set_hidden(g_app.status_pill, !has_status);
+    ui_volume_hud_set_status_offset(g_app.volume_hud, has_status);
     for (int i = 0; i < g_app.page_count; i++) {
         ui_page_slot_apply_status(g_app.pages[i], g_app.status, g_app.message);
     }
@@ -539,6 +554,24 @@ void hapanel_ui_set_motion(bool lively, bool resting) {
     g_app.lively = lively;
     g_app.resting = resting;
     update_motion_timer();
+}
+
+void hapanel_ui_set_audio_volume(bool enabled, int volume, bool night_muted) {
+    if (!g_app.initialized) {
+        return;
+    }
+    g_app.audio_enabled = enabled;
+    g_app.audio_volume = volume;
+    g_app.audio_night_muted = night_muted;
+    if (g_app.stats_page) {
+        ui_stats_page_set_audio(g_app.stats_page, enabled, volume, night_muted);
+    }
+}
+
+void hapanel_ui_set_volume_hud(bool visible, int volume, bool night_muted) {
+    if (g_app.initialized && g_app.volume_hud) {
+        ui_volume_hud_set(g_app.volume_hud, visible, volume, night_muted);
+    }
 }
 
 uint32_t hapanel_ui_step(void) {

@@ -10,6 +10,7 @@ const (
 	idleDuration          = 60 * time.Second
 	restDuration          = 180 * time.Second
 	minWatchdogInterval   = time.Second
+	volumeHUDDuration     = 1500 * time.Millisecond
 )
 
 // DueTimers reports which scheduled deadlines fired at a given tick.
@@ -22,6 +23,7 @@ type DueTimers struct {
 	Rest          bool
 	Watchdog      bool
 	Actions       bool
+	VolumeHUD     bool
 }
 
 // Scheduler manages all UI-thread deadlines without background goroutines so
@@ -48,6 +50,9 @@ type Scheduler struct {
 
 	actionActive bool
 	actionAt     time.Time
+
+	hudActive bool
+	hudAt     time.Time
 }
 
 // NewScheduler initializes the scheduler anchored at now.
@@ -120,6 +125,19 @@ func (s *Scheduler) SetActionDeadline(active bool, at time.Time) {
 	s.actionAt = at
 }
 
+// SetVolumeHUD arms or clears the 1.5s one-shot volume HUD hide deadline.
+// Re-arming while already active pushes the deadline forward so repeated rocker
+// presses extend the timeout.
+func (s *Scheduler) SetVolumeHUD(active bool, now time.Time) {
+	if !active {
+		s.hudActive = false
+		s.hudAt = time.Time{}
+		return
+	}
+	s.hudActive = true
+	s.hudAt = now.Add(volumeHUDDuration)
+}
+
 // NextDeadline returns the earliest active deadline, or false if none are armed.
 func (s *Scheduler) NextDeadline() (time.Time, bool) {
 	var best time.Time
@@ -141,6 +159,7 @@ func (s *Scheduler) NextDeadline() (time.Time, bool) {
 	consider(s.restActive, s.restAt)
 	consider(s.watchdogEvery > 0, s.watchdogAt)
 	consider(s.actionActive, s.actionAt)
+	consider(s.hudActive, s.hudAt)
 	return best, has
 }
 
@@ -193,6 +212,10 @@ func (s *Scheduler) Due(now time.Time) DueTimers {
 	if s.actionActive && !now.Before(s.actionAt) {
 		due.Actions = true
 		s.actionActive = false
+	}
+	if s.hudActive && !now.Before(s.hudAt) {
+		due.VolumeHUD = true
+		s.hudActive = false
 	}
 	return due
 }

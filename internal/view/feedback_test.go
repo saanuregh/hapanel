@@ -12,12 +12,20 @@ import (
 )
 
 type fakeFeedback struct {
-	cues   []feedback.Cue
-	nights []bool
+	cues    []feedback.Cue
+	nights  []bool
+	volumes []uint8
 }
 
-func (f *fakeFeedback) Play(c feedback.Cue) { f.cues = append(f.cues, c) }
-func (f *fakeFeedback) SetNight(n bool)     { f.nights = append(f.nights, n) }
+func (f *fakeFeedback) Play(c feedback.Cue)    { f.cues = append(f.cues, c) }
+func (f *fakeFeedback) SetNight(n bool)        { f.nights = append(f.nights, n) }
+func (f *fakeFeedback) SetVolume(volume uint8) { f.volumes = append(f.volumes, volume) }
+
+func (f *fakeFeedback) takeVolumes() []uint8 {
+	out := f.volumes
+	f.volumes = nil
+	return out
+}
 
 func (f *fakeFeedback) takeCues() []feedback.Cue {
 	out := f.cues
@@ -379,4 +387,231 @@ func TestControllerFeedbackCues(t *testing.T) {
 	if got := fbFull.takeCues(); !slices.Equal(got, []feedback.Cue{feedback.CueError}) {
 		t.Fatalf("full channel todo done cues = %v, want [CueError]", got)
 	}
+}
+
+func TestControllerVolumeControlsAndHUD(t *testing.T) {
+	type savedVol struct {
+		vol, unmute uint8
+	}
+
+	// 1. Disabled audio ignores all volume events cleanly and does not wake a dimmed screen.
+	{
+		fb := &fakeFeedback{}
+		h := newHarness(t, WithFeedback(fb))
+		if len(h.r.audioVolumeCalls) != 0 || len(h.r.volumeHUDCalls) != 0 || len(fb.volumes) != 0 {
+			t.Fatalf("disabled audio emitted initial volume calls: audio=%+v hud=%+v fb=%v", h.r.audioVolumeCalls, h.r.volumeHUDCalls, fb.volumes)
+		}
+		h.applyStates(ch("sun.sun", st("below_horizon", map[string]any{"elevation": -20.0})))
+		h.advance(61 * time.Second)
+		if !slices.Equal(h.r.brightness, []bool{false}) {
+			t.Fatalf("expected dimmed screen at night, got %v", h.r.brightness)
+		}
+		h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 50})
+		h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1})
+		h.c.HandleEvent(Event{Kind: EventVolumeToggleMute})
+		h.c.FlushState()
+		if len(h.r.audioVolumeCalls) != 0 || len(h.r.volumeHUDCalls) != 0 || len(fb.volumes) != 0 || len(fb.cues) != 0 {
+			t.Fatalf("disabled audio should ignore volume events: audio=%+v hud=%+v fbVol=%v cues=%v", h.r.audioVolumeCalls, h.r.volumeHUDCalls, fb.volumes, fb.cues)
+		}
+		if !slices.Equal(h.r.brightness, []bool{false}) {
+			t.Fatalf("disabled audio should not wake dimmed screen, got brightness=%v", h.r.brightness)
+		}
+	}
+
+	// 2. 2 AM startup with muteAtNight=true sets nightMuted=true; volume=0/unmute=0 falls back to 40;
+	// nil feedback & save callbacks and >100 startup clamping work cleanly.
+	{
+		nightClock := time.Date(2026, time.November, 18, 2, 0, 0, 0, time.Local)
+		fb := &fakeFeedback{}
+		r := newFakeRenderer()
+		var saved []savedVol
+		c := NewController(r, make(chan ha.Command, 16), WithClock(func() time.Time { return nightClock }),
+			WithFeedback(fb), WithAudioVolume(0, 0, true, func(v, u uint8) { saved = append(saved, savedVol{v, u}) }))
+		if !slices.Equal(fb.takeVolumes(), []uint8{0}) || !slices.Equal(r.audioVolumeCalls, []audioVolumeCall{{true, 0, true}}) {
+			t.Fatalf("2 AM startup mismatch: audio=%+v", r.audioVolumeCalls)
+		}
+		c.HandleEvent(Event{Kind: EventVolumeToggleMute})
+		if !slices.Equal(saved, []savedVol{{40, 40}}) {
+			t.Fatalf("unmute fallback save = %+v, want [{40 40}]", saved)
+		}
+
+		rNil := newFakeRenderer()
+		cNil := NewController(rNil, nil, WithClock(func() time.Time { return nightClock }), WithAudioVolume(150, 200, false, nil))
+		if !slices.Equal(rNil.audioVolumeCalls, []audioVolumeCall{{true, 100, false}}) {
+			t.Fatalf("clamped startup SetAudioVolume = %+v", rNil.audioVolumeCalls)
+		}
+		cNil.HandleEvent(Event{Kind: EventVolumeStep, Index: -1})
+		cNil.FlushState()
+	}
+
+	// 3. Full daytime/night lifecycle: Set, Step, HUD timeout & extension, FlushState, ToggleMute, night-mute sync.
+	fb := &fakeFeedback{}
+	var saved []savedVol
+	h := newHarness(t, WithFeedback(fb), WithAudioVolume(40, 0, true, func(v, u uint8) { saved = append(saved, savedVol{v, u}) }))
+	assertSaved := func(step string, want ...savedVol) {
+		t.Helper()
+		got := saved
+		saved = nil
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: saved = %+v, want %+v", step, got, want)
+		}
+	}
+	assertCues := func(step string, want ...feedback.Cue) {
+		t.Helper()
+		if got := fb.takeCues(); !slices.Equal(got, want) {
+			t.Fatalf("%s: cues = %v, want %v", step, got, want)
+		}
+	}
+	assertVols := func(step string, want ...uint8) {
+		t.Helper()
+		if got := fb.takeVolumes(); !slices.Equal(got, want) {
+			t.Fatalf("%s: fb volumes = %v, want %v", step, got, want)
+		}
+	}
+	assertHUD := func(step string, want ...volumeHUDCall) {
+		t.Helper()
+		got := h.r.volumeHUDCalls
+		h.r.volumeHUDCalls = nil
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: HUD calls = %+v, want %+v", step, got, want)
+		}
+	}
+	assertAudio := func(step string, want ...audioVolumeCall) {
+		t.Helper()
+		got := h.r.audioVolumeCalls
+		h.r.audioVolumeCalls = nil
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: audio calls = %+v, want %+v", step, got, want)
+		}
+	}
+
+	assertVols("startup", 40)
+	assertAudio("startup", audioVolumeCall{true, 40, false})
+	assertHUD("startup")
+	assertSaved("startup")
+
+	// EventVolumeSet: immediate save, preview CueTap, clamping 0..100, no HUD pop.
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 65})
+	assertSaved("set 65", savedVol{65, 65})
+	assertVols("set 65", 65)
+	assertCues("set 65", feedback.CueTap)
+	assertAudio("set 65", audioVolumeCall{true, 65, false})
+	assertHUD("set 65")
+
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 140})
+	assertSaved("set clamp high", savedVol{100, 100})
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: -10})
+	assertSaved("set clamp low", savedVol{0, 100})
+	fb.takeVolumes()
+	fb.takeCues()
+	h.r.audioVolumeCalls = nil
+
+	// EventVolumeToggleMute restores remembered unmuteVolume (100), then toggles 55 <-> 0.
+	h.c.HandleEvent(Event{Kind: EventVolumeToggleMute})
+	assertSaved("toggle unmute 100", savedVol{100, 100})
+	assertCues("toggle unmute 100", feedback.CueTap)
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 55})
+	saved = nil
+	fb.takeCues()
+	fb.takeVolumes()
+	h.r.audioVolumeCalls = nil
+
+	h.c.HandleEvent(Event{Kind: EventVolumeToggleMute})
+	assertSaved("toggle mute 55->0", savedVol{0, 55})
+	assertVols("toggle mute 55->0", 0)
+	assertCues("toggle mute 55->0", feedback.CueTap)
+	h.r.audioVolumeCalls = nil
+
+	// Vol+ from 0 goes to 10 (never jumps to unmuteVolume 55), shows HUD, defers save.
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1})
+	assertVols("Vol+ from 0", 10)
+	assertCues("Vol+ from 0", feedback.CueTap)
+	assertSaved("Vol+ deferred")
+	assertHUD("Vol+ shows HUD", volumeHUDCall{true, 10, false})
+
+	// Advance 1000ms: HUD still active (500ms left), Scheduler.NextTimeout reports 500ms.
+	h.advance(time.Second)
+	if got := h.c.NextTimeout(h.now); got != 500*time.Millisecond {
+		t.Fatalf("NextTimeout with HUD due in 500ms = %v, want 500ms", got)
+	}
+	assertSaved("before HUD hide")
+
+	// Repeated press extends 1.5s HUD deadline forward to now + 1500ms.
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1})
+	fb.takeCues()
+	fb.takeVolumes()
+	assertHUD("second step HUD", volumeHUDCall{true, 20, false})
+	h.advance(1499 * time.Millisecond)
+	assertSaved("HUD extended not yet expired")
+	h.advance(1 * time.Millisecond)
+	assertSaved("deferred save on HUD hide", savedVol{20, 20})
+	assertHUD("HUD hide", volumeHUDCall{false, 20, false})
+
+	// Clamp at 100 and 0; unchanged step at 100 shows HUD without marking dirty; delta=0 is a no-op.
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 95})
+	saved = nil
+	fb.takeCues()
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1}) // 95 -> 100
+	h.advance(1500 * time.Millisecond)
+	assertSaved("step clamp 95->100", savedVol{100, 100})
+	h.r.volumeHUDCalls = nil
+	fb.takeCues()
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1}) // stays 100
+	assertHUD("at-max step HUD", volumeHUDCall{true, 100, false})
+	assertCues("at-max step cue", feedback.CueTap)
+	h.advance(1500 * time.Millisecond)
+	assertSaved("unchanged at-max step no save")
+	h.r.volumeHUDCalls = nil
+
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 5})
+	saved = nil
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: -1}) // 5 -> 0, keeps unmuteVolume=5
+	h.advance(1500 * time.Millisecond)
+	assertSaved("step clamp 5->0", savedVol{0, 5})
+	h.r.volumeHUDCalls = nil
+	fb.takeCues()
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 0})
+	assertHUD("delta=0 no HUD")
+	assertCues("delta=0 no cue")
+
+	// FlushState flushes dirty stepped volume on early exit and avoids duplicate save on HUD hide.
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1}) // 0 -> 10
+	assertSaved("step before FlushState")
+	h.c.FlushState()
+	assertSaved("FlushState", savedVol{10, 10})
+	h.c.FlushState()
+	h.advance(1500 * time.Millisecond)
+	assertSaved("no double-save after FlushState")
+
+	// Night-mute sync: entering night updates Stats, dimming wakes on EventVolumeStep,
+	// HUD shows nightMuted=true, and daytime flip while HUD is visible updates both Stats & HUD.
+	h.r.audioVolumeCalls = nil
+	h.r.volumeHUDCalls = nil
+	h.applyStates(ch("sun.sun", st("below_horizon", map[string]any{"elevation": -20.0})))
+	assertAudio("enter night", audioVolumeCall{true, 10, true})
+	h.advance(61 * time.Second)
+	if len(h.r.brightness) == 0 || h.r.brightness[len(h.r.brightness)-1] != false {
+		t.Fatalf("expected dimmed screen at night, got %v", h.r.brightness)
+	}
+
+	h.c.HandleEvent(Event{Kind: EventVolumeStep, Index: 1}) // 10 -> 20, wakes screen
+	if h.r.brightness[len(h.r.brightness)-1] != true || !h.r.lively {
+		t.Fatalf("EventVolumeStep should wake dimmed screen: bright=%v lively=%v", h.r.brightness, h.r.lively)
+	}
+	assertAudio("night step", audioVolumeCall{true, 20, true})
+	assertHUD("night step HUD", volumeHUDCall{true, 20, true})
+
+	h.applyStates(ch("sun.sun", st("above_horizon", map[string]any{"elevation": 30.0})))
+	assertAudio("daytime flip", audioVolumeCall{true, 20, false})
+	assertHUD("daytime flip HUD", volumeHUDCall{true, 20, false})
+
+	// EventVolumeSet / EventVolumeToggleMute while HUD is visible update HUD and clear dirty.
+	h.c.HandleEvent(Event{Kind: EventVolumeSet, Index: 35})
+	assertHUD("set while HUD visible", volumeHUDCall{true, 35, false})
+	assertSaved("set while HUD visible", savedVol{35, 35})
+	h.c.HandleEvent(Event{Kind: EventVolumeToggleMute})
+	assertHUD("mute while HUD visible", volumeHUDCall{true, 0, false})
+	assertSaved("mute while HUD visible", savedVol{0, 35})
+	h.advance(1500 * time.Millisecond)
+	assertSaved("HUD hide after immediate save no double-save")
 }

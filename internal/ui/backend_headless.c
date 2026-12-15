@@ -162,4 +162,8 @@ void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed) {
     lv_indev_read(g_hl.indev);
 }
 
+void hapanel_ui_headless_volume_key(int delta) {
+    ui_push_volume_step(delta);
+}
+
 #endif /* !LV_USE_LINUX_DRM && !LV_USE_SDL */

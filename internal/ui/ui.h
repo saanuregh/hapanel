@@ -20,6 +20,9 @@ typedef enum {
     UI_EVENT_SHEET_SWATCH = 9,
     UI_EVENT_STATS_SHOWN_CHANGED = 10,
     UI_EVENT_TOUCHED = 11,
+    UI_EVENT_VOLUME_SET = 12,
+    UI_EVENT_VOLUME_STEP = 13,
+    UI_EVENT_VOLUME_TOGGLE_MUTE = 14,
 } ui_event_kind_t;
 
 typedef struct {
@@ -401,6 +404,8 @@ void hapanel_ui_set_stats_enabled(bool enabled);
 void hapanel_ui_set_stats(const ui_stat_tile_t *tiles, int count);
 void hapanel_ui_set_sheet(bool open, const ui_sheet_t *sheet);
 void hapanel_ui_set_motion(bool lively, bool resting);
+void hapanel_ui_set_audio_volume(bool enabled, int volume, bool night_muted);
+void hapanel_ui_set_volume_hud(bool visible, int volume, bool night_muted);
 
 uint32_t hapanel_ui_step(void);
 int hapanel_ui_poll_event(ui_event_t *out);
@@ -410,6 +415,7 @@ void hapanel_ui_wake(void);
 void hapanel_ui_headless_advance(uint32_t ms);
 int hapanel_ui_headless_capture_rgb(uint8_t *out_rgb, size_t out_len);
 void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed);
+void hapanel_ui_headless_volume_key(int delta);
 uint32_t hapanel_ui_running_anims(void);
 
 #endif /* HAPANEL_UI_H */

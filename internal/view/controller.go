@@ -111,6 +111,7 @@ type Controller struct {
 	watchdogInterval time.Duration
 	onWatchdog       func()
 	feedback         feedback.Player
+	volume           volumeState
 }
 
 // NewController creates a view controller wired to renderer and cmds.
@@ -139,6 +140,7 @@ func NewController(renderer Renderer, cmds chan<- ha.Command, opts ...Option) *C
 	if c.feedback != nil {
 		c.feedback.SetNight(c.night)
 	}
+	c.initAudioVolume()
 	c.sched = NewScheduler(now)
 	if c.watchdogInterval > 0 {
 		c.sched.SetWatchdog(c.watchdogInterval, now)
@@ -428,6 +430,8 @@ func (c *Controller) HandleEvent(ev Event) {
 		c.setStatsShown(ev.Shown)
 	case EventTouched:
 		c.touched(now)
+	case EventVolumeSet, EventVolumeStep, EventVolumeToggleMute:
+		c.handleVolumeEvent(ev, now)
 	}
 }
 
@@ -471,6 +475,9 @@ func (c *Controller) Tick(now time.Time) {
 	if due.Actions {
 		c.tickActions(now)
 	}
+	if due.VolumeHUD {
+		c.hideVolumeHUD()
+	}
 }
 
 func (c *Controller) touched(now time.Time) {
@@ -500,6 +507,7 @@ func (c *Controller) setNight(night bool) {
 	if c.feedback != nil {
 		c.feedback.SetNight(night)
 	}
+	c.syncAudioNight()
 }
 
 func (c *Controller) updateBrightness() {

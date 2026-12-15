@@ -33,7 +33,9 @@ computers.
   - Single self-contained binary (~12 MB stripped) with embedded Inter Variable + full Material Design
     Icons (7,430 `mdi:*` icons)
   - Optional automatic screen brightness dimming at night while idle
-  - Optional Linux `evdev` haptic (`FF_RUMBLE`) and synthesized ALSA/PipeWire speaker feedback, with automatic night muting
+  - Optional Linux `evdev` haptic (`FF_RUMBLE`) and synthesized ALSA/PipeWire speaker feedback, with
+    live volume control (Stats page slider + hardware Volume Up/Down keys with HUD), saved state
+    (`state.json`), and automatic night muting
   - Built-in host stats page (CPU, memory, temperature, Wi-Fi, uptime, auto-detected battery, RSS),
     opt-out via `--no-stats`
   - Hardened `systemd` service (`DynamicUser`, `LoadCredential`, `WatchdogSec=60`, `MemoryMax=256M`),
@@ -83,7 +85,7 @@ url = "https://homeassistant.local:8123"
 
 # [audio]
 # device = "default"
-# volume = 40
+# volume = 40          # initial volume (overridden by live changes saved in state.json unless --audio-volume/HAPANEL_AUDIO_VOLUME is set)
 # mute_at_night = true
 ```
 
@@ -107,7 +109,7 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
   services.hapanel = {
     enable = true;
     url = "https://homeassistant.local:8123";
-    tokenFile = "/var/lib/hapanel/ha-token";
+    tokenFile = "/var/lib/panel/ha-token";
     dashboard = "dashboard-panel";
     renderer = "software"; # or "egl"
     scaleFactor = 2.5;

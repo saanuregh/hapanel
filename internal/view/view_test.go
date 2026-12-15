@@ -19,6 +19,18 @@ import (
 	"github.com/saanuregh/hapanel/internal/look"
 )
 
+type audioVolumeCall struct {
+	enabled    bool
+	volume     uint8
+	nightMuted bool
+}
+
+type volumeHUDCall struct {
+	visible    bool
+	volume     uint8
+	nightMuted bool
+}
+
 type fakeRenderer struct {
 	status, message   string
 	backdrop          BackdropView
@@ -34,6 +46,8 @@ type fakeRenderer struct {
 	sheet             SheetView
 	lively, resting   bool
 	brightness        []bool
+	audioVolumeCalls  []audioVolumeCall
+	volumeHUDCalls    []volumeHUDCall
 }
 
 func newFakeRenderer() *fakeRenderer { return &fakeRenderer{updateCalls: make(map[int]int)} }
@@ -49,6 +63,12 @@ func (r *fakeRenderer) KeepPage(c int)                  { r.kept = c }
 func (r *fakeRenderer) SetSheet(open bool, s SheetView) { r.sheetOpen, r.sheet = open, s }
 func (r *fakeRenderer) SetMotion(l, rest bool)          { r.lively, r.resting = l, rest }
 func (r *fakeRenderer) SetBrightness(b bool)            { r.brightness = append(r.brightness, b) }
+func (r *fakeRenderer) SetAudioVolume(enabled bool, volume uint8, nightMuted bool) {
+	r.audioVolumeCalls = append(r.audioVolumeCalls, audioVolumeCall{enabled: enabled, volume: volume, nightMuted: nightMuted})
+}
+func (r *fakeRenderer) SetVolumeHUD(visible bool, volume uint8, nightMuted bool) {
+	r.volumeHUDCalls = append(r.volumeHUDCalls, volumeHUDCall{visible: visible, volume: volume, nightMuted: nightMuted})
+}
 func (r *fakeRenderer) UpdatePage(p int, v PageView) {
 	if p >= 0 && p < len(r.pages) {
 		r.pages[p] = v

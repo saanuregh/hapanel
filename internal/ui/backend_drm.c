@@ -205,6 +205,18 @@ static void process_libinput_events(void) {
             }
             break;
         }
+        case LIBINPUT_EVENT_KEYBOARD_KEY: {
+            struct libinput_event_keyboard *kev = libinput_event_get_keyboard_event(ev);
+            if (libinput_event_keyboard_get_key_state(kev) == LIBINPUT_KEY_STATE_PRESSED) {
+                uint32_t key = libinput_event_keyboard_get_key(kev);
+                if (key == KEY_VOLUMEUP) {
+                    ui_push_volume_step(1);
+                } else if (key == KEY_VOLUMEDOWN) {
+                    ui_push_volume_step(-1);
+                }
+            }
+            break;
+        }
         default:
             break;
         }
@@ -328,6 +340,10 @@ void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed) {
     (void)x;
     (void)y;
     (void)pressed;
+}
+
+void hapanel_ui_headless_volume_key(int delta) {
+    (void)delta;
 }
 
 #endif /* LV_USE_LINUX_DRM */

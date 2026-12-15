@@ -200,10 +200,11 @@ func trailingZeros(samples []int16) int {
 }
 
 func TestAudioBurstMixerAndLifecycle(t *testing.T) {
-	if a := OpenAudio("default", 0); a != nil {
-		a.Close()
-		t.Fatal("OpenAudio(volume=0) != nil, want nil")
+	a0 := OpenAudio("default", 0)
+	if a0 == nil {
+		t.Fatal("OpenAudio(volume=0) == nil, want live *Audio")
 	}
+	a0.Close()
 
 	// Build simple deterministic tones to verify exact lead-in, mixing, saturation, and tail.
 	var tones [cueCount][]int16
@@ -475,6 +476,9 @@ func TestCoordinatorNightMute(t *testing.T) {
 
 	// Verify Player interface compliance.
 	var _ Player = nilCoord
+	nilCoord.SetVolume(50)
+	var typedNilCoord *Coordinator
+	typedNilCoord.SetVolume(50)
 
 	dev := newFakeFFDevice(16)
 	h, err := newHaptics(dev, 5*time.Millisecond)

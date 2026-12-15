@@ -49,9 +49,10 @@ type BacklightConfig struct {
 
 // AudioConfig holds resolved audio output device, volume, and night-mute settings.
 type AudioConfig struct {
-	Device      string
-	Volume      uint8
-	MuteAtNight bool
+	Device         string
+	Volume         uint8
+	VolumeExplicit bool
+	MuteAtNight    bool
 }
 
 // Config is the validated runtime configuration for hapanel.
@@ -436,7 +437,8 @@ func Load(
 		}
 		audioDeviceOpt = &d
 	}
-	audioOverrideSet := cli.audioVolume != nil || cli.audioMuteAtNight != nil || envAudioVolume != nil || envAudioMute != nil
+	audioVolumeExplicit := cli.audioVolume != nil || envAudioVolume != nil
+	audioOverrideSet := audioVolumeExplicit || cli.audioMuteAtNight != nil || envAudioMute != nil
 	audioVolumeOpt := firstNonNil(cli.audioVolume, envAudioVolume, fileAud.Volume)
 	audioMuteOpt := firstNonNil(cli.audioMuteAtNight, envAudioMute, fileAud.MuteAtNight)
 
@@ -451,7 +453,7 @@ func Load(
 		if audioDeviceOpt != nil {
 			dev = *audioDeviceOpt
 		}
-		aud, err := resolveAudio(dev, audioVolumeOpt, audioMuteOpt)
+		aud, err := resolveAudio(dev, audioVolumeOpt, audioVolumeExplicit, audioMuteOpt)
 		if err != nil {
 			return CLIAction{}, err
 		}
@@ -475,7 +477,7 @@ func Load(
 	}, nil
 }
 
-func resolveAudio(device string, volume *int, muteAtNight *bool) (AudioConfig, error) {
+func resolveAudio(device string, volume *int, volumeExplicit bool, muteAtNight *bool) (AudioConfig, error) {
 	vol := int(DefaultAudioVolume)
 	if volume != nil {
 		vol = *volume
@@ -488,9 +490,10 @@ func resolveAudio(device string, volume *int, muteAtNight *bool) (AudioConfig, e
 		mute = *muteAtNight
 	}
 	return AudioConfig{
-		Device:      device,
-		Volume:      uint8(vol),
-		MuteAtNight: mute,
+		Device:         device,
+		Volume:         uint8(vol),
+		VolumeExplicit: volumeExplicit,
+		MuteAtNight:    mute,
 	}, nil
 }
 

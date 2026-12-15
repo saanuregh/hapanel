@@ -26,6 +26,8 @@ type Renderer interface {
 	SetSheet(open bool, s SheetView)
 	SetMotion(lively, resting bool)
 	SetBrightness(bright bool)
+	SetAudioVolume(enabled bool, volume uint8, nightMuted bool)
+	SetVolumeHUD(visible bool, volume uint8, nightMuted bool)
 }
 
 // EventKind identifies a UI event drained from the renderer.
@@ -44,6 +46,9 @@ const (
 	EventSheetSwatch
 	EventStatsShownChanged
 	EventTouched
+	EventVolumeSet
+	EventVolumeStep
+	EventVolumeToggleMute
 )
 
 // Event is one user or lifecycle event produced by the renderer.
