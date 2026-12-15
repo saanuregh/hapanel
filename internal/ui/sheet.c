@@ -224,7 +224,7 @@ lv_obj_t *ui_sheet_create(lv_obj_t *parent) {
     lv_obj_set_style_radius(cls_btn, cls_sz / 2, 0);
     lv_obj_set_style_bg_color(cls_btn, ui_color(UI_COL_BRIGHT), 0);
     lv_obj_set_style_bg_opa(cls_btn, UI_OPA_BORDER, 0);
-    lv_obj_set_style_bg_opa(cls_btn, UI_OPA_PRESSED, LV_STATE_PRESSED);
+    ui_set_press_feedback(cls_btn);
     lv_obj_set_clickable(cls_btn, true);
     ui_set_scrollable(cls_btn, false);
     lv_obj_add_event_cb(cls_btn, close_btn_click_cb, LV_EVENT_CLICKED, ctx);

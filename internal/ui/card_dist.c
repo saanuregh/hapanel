@@ -82,8 +82,7 @@ static void rebuild_slots(dist_ctx_t *ctx, int32_t count) {
         lv_obj_set_size(s->legend_btn, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(s->legend_btn, 1);
         lv_obj_set_style_radius(s->legend_btn, ui_S(sc, 10.0f), 0);
-        lv_obj_set_style_bg_color(s->legend_btn, ui_color(UI_COL_BRIGHT), LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(s->legend_btn, UI_OPA_PRESSED, LV_STATE_PRESSED);
+        ui_set_press_feedback(s->legend_btn);
         lv_obj_set_style_pad_ver(s->legend_btn, ui_S(sc, 2.0f), 0);
         lv_obj_set_style_pad_row(s->legend_btn, ui_S(sc, 2.0f), 0);
         lv_obj_set_layout(s->legend_btn, LV_LAYOUT_FLEX);

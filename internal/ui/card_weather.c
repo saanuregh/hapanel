@@ -171,7 +171,7 @@ lv_obj_t *ui_card_weather_create(lv_obj_t *parent, int page, int section, int ca
     if (inner_w < 20) inner_w = 20;
 
     lv_obj_t *obj = ui_make_card(parent, width, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(obj, UI_OPA_PRESSED + 10, LV_STATE_PRESSED);
+    ui_set_press_feedback(obj);
     lv_obj_set_style_pad_left(obj, pad_x, 0);
     lv_obj_set_style_pad_right(obj, pad_x, 0);
     lv_obj_set_style_pad_top(obj, ui_S(sc, 10.0f), 0);

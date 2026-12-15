@@ -12,9 +12,11 @@
 - **Unidirectional Cgo boundary:** Zero `//export` C→Go callbacks. C pushes user actions into a
   64-entry event ring buffer drained by Go *after* `lv_timer_handler()` returns. C never retains
   Go pointers past function return; persistent C data is freed in `LV_EVENT_DELETE`.
-- **Single OS-locked UI thread (`runtime.LockOSThread()`, `LV_USE_OS=LV_OS_NONE`):** Go goroutines
-  wake the UI thread via an `eventfd` mailbox (`internal/ui/ui.go`). Kiosk DRM uses direct
-  `libinput_udev` (`seat0`) + `LV_INDEV_MODE_EVENT` in one `poll()` loop for 0% idle CPU.
+- **Single OS-locked UI thread (`runtime.LockOSThread()`):** All Go→LVGL calls run on one locked
+  OS thread while `LV_USE_OS=LV_OS_PTHREAD` + `LV_DRAW_SW_DRAW_UNIT_CNT=4` parallelizes software
+  draw tasks across cores during redraws (sleeping at 0% idle CPU). Go goroutines wake the UI
+  thread via an `eventfd` mailbox (`internal/ui/ui.go`). Kiosk DRM uses direct `libinput_udev`
+  (`seat0`) + `LV_INDEV_MODE_EVENT` in one `poll()` loop for 0% idle CPU.
 - **LVGL v9.6.0 renderer guard:** Keep `LV_USE_DRAW_OPENGLES 0` and `LV_USE_DRAW_NANOVG 0` in
   `internal/ui/lv_conf.h` (both break ThorVG vectors / 3-stop gradients / partial redraw). Both
   `hapanel` (`FBDEV`) and `hapanel-egl` (`EGL`) render via `LV_USE_DRAW_SW` + `LV_USE_THORVG` +

@@ -225,6 +225,16 @@ int hapanel_ui_init(int width, int height, float scale,
     }
 
     float sc = ui_scale();
+    int32_t scroll_limit = ui_S(sc, 12.0f);
+    if (scroll_limit < 10) scroll_limit = 10;
+    if (scroll_limit > 48) scroll_limit = 48;
+    for (lv_indev_t *indev = lv_indev_get_next(NULL); indev; indev = lv_indev_get_next(indev)) {
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+            lv_indev_set_scroll_limit(indev, (uint8_t)scroll_limit);
+            lv_indev_set_scroll_throw(indev, 4);
+        }
+    }
+
     const ui_fonts_t *f = ui_fonts();
     int32_t strip_h = ui_S(sc, UI_STRIP_LOGICAL);
     int32_t margin = ui_S(sc, UI_MARGIN_LOGICAL);

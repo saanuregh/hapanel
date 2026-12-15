@@ -34,6 +34,7 @@ typedef struct {
     lv_obj_t *root;
 
     press_target_t header_target;
+    lv_obj_t *header_row;
     lv_obj_t *header_bubble;
     lv_obj_t *header_icon;
     lv_obj_t *title_lbl;
@@ -136,6 +137,8 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
         lv_obj_set_flex_align(s->root, graphs ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         lv_obj_set_style_pad_row(s->root, ui_S(sc, 1.0f), 0);
+        lv_obj_set_style_radius(s->root, ui_S(sc, 10.0f), 0);
+        ui_set_press_feedback(s->root);
         lv_obj_add_event_cb(s->root, press_tap_cb, LV_EVENT_SHORT_CLICKED, &s->target);
         lv_obj_add_event_cb(s->root, press_hold_cb, LV_EVENT_LONG_PRESSED, &s->target);
 
@@ -221,7 +224,7 @@ static void rebuild_toggles(group_ctx_t *ctx, int32_t count) {
         lv_obj_set_style_radius(tg->root, ui_S(sc, 12.0f), 0);
         lv_obj_set_style_bg_color(tg->root, ui_color(UI_COL_BRIGHT), 0);
         lv_obj_set_style_bg_opa(tg->root, UI_OPA_GRID, 0);
-        lv_obj_set_style_bg_opa(tg->root, UI_OPA_PRESSED, LV_STATE_PRESSED);
+        ui_set_press_feedback(tg->root);
         lv_obj_set_style_pad_left(tg->root, ui_S(sc, 9.0f), 0);
         lv_obj_set_style_pad_right(tg->root, ui_S(sc, 6.0f), 0);
         lv_obj_set_layout(tg->root, LV_LAYOUT_FLEX);
@@ -252,6 +255,7 @@ static void apply_group(group_ctx_t *ctx, const ui_group_t *g) {
     ctx->header_target.card = g->header.card;
     ctx->header_target.enabled = g->has_header && g->header.tappable && g->header.available;
     ctx->header_target.can_hold = g->has_header;
+    lv_obj_set_clickable(ctx->header_row, g->has_header);
 
     lv_obj_set_style_bg_color(ctx->header_bubble, ui_color(lit ? accent : UI_COL_BRIGHT), 0);
     lv_obj_set_style_bg_opa(ctx->header_bubble, lit ? 56 : UI_OPA_WELL, 0);
@@ -366,6 +370,7 @@ lv_obj_t *ui_card_group_create(lv_obj_t *parent, int page, int section, int card
     ctx->headline_target.section = section;
 
     lv_obj_t *hdr = make_box(obj, true);
+    ctx->header_row = hdr;
     lv_obj_set_size(hdr, width, ui_S(sc, 54.0f));
     lv_obj_set_style_pad_left(hdr, ui_S(sc, 12.0f), 0);
     lv_obj_set_style_pad_right(hdr, ui_S(sc, 14.0f), 0);
@@ -374,6 +379,8 @@ lv_obj_t *ui_card_group_create(lv_obj_t *parent, int page, int section, int card
     lv_obj_set_layout(hdr, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_radius(hdr, ui_S(sc, UI_RADIUS_LOGICAL), 0);
+    ui_set_press_feedback(hdr);
     lv_obj_add_event_cb(hdr, press_tap_cb, LV_EVENT_SHORT_CLICKED, &ctx->header_target);
     lv_obj_add_event_cb(hdr, press_hold_cb, LV_EVENT_LONG_PRESSED, &ctx->header_target);
 
@@ -409,6 +416,8 @@ lv_obj_t *ui_card_group_create(lv_obj_t *parent, int page, int section, int card
 
     ctx->headline_row = make_box(obj, true);
     lv_obj_set_size(ctx->headline_row, width, ui_S(sc, 30.0f));
+    lv_obj_set_style_radius(ctx->headline_row, ui_S(sc, UI_RADIUS_LOGICAL), 0);
+    ui_set_press_feedback(ctx->headline_row);
     lv_obj_add_event_cb(ctx->headline_row, press_tap_cb, LV_EVENT_SHORT_CLICKED,
                         &ctx->headline_target);
     lv_obj_add_event_cb(ctx->headline_row, press_hold_cb, LV_EVENT_LONG_PRESSED,

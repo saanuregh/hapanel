@@ -215,6 +215,16 @@ void ui_set_scrollable(lv_obj_t *obj, bool scrollable) {
     lv_obj_set_scrollable(obj, scrollable);
 }
 
+void ui_set_press_feedback(lv_obj_t *obj) {
+    if (!obj) {
+        return;
+    }
+    lv_obj_set_style_bg_color(obj, ui_color(UI_COL_BRIGHT), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(obj, UI_OPA_PRESSED, LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(obj, ui_color(UI_COL_BRIGHT), LV_STATE_PRESSED);
+    lv_obj_set_style_border_opa(obj, UI_OPA_PRESSED_BDR, LV_STATE_PRESSED);
+}
+
 lv_obj_t *ui_make_card(lv_obj_t *parent, int32_t w, int32_t h) {
     float sc = ui_scale();
     lv_obj_t *card = lv_obj_create(parent);

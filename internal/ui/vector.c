@@ -12,129 +12,87 @@ static void free_ctx_on_delete(lv_event_t *e) {
     free(lv_event_get_user_data(e));
 }
 
-/* ---------- 1. Page Sky Backdrop (cached offscreen canvas) ---------- */
+typedef void (*vector_paint_fn_t)(lv_layer_t *layer, float x0, float y0, float w, float h, void *user);
 
-typedef struct {
-    ui_rgb_t top;
-    ui_rgb_t middle;
-    ui_rgb_t glow;
-    lv_obj_t *scr;
-    lv_obj_t *canvas;
-    lv_draw_buf_t *buf;
-} backdrop_ctx_t;
-
-static void backdrop_delete_cb(lv_event_t *e) {
-    backdrop_ctx_t *ctx = (backdrop_ctx_t *)lv_event_get_user_data(e);
-    if (!ctx) {
+static void render_to_argb_buf(lv_draw_buf_t *buf, vector_paint_fn_t paint, void *user) {
+    lv_obj_t *scr = lv_screen_active();
+    if (!buf || !scr || !paint) {
         return;
     }
-    if (ctx->scr) {
-        lv_obj_set_user_data(ctx->scr, NULL);
-    }
-    if (ctx->buf) {
-        lv_draw_buf_destroy(ctx->buf);
-        ctx->buf = NULL;
-    }
-    free(ctx);
-}
-
-static void render_backdrop_canvas(backdrop_ctx_t *ctx) {
-    if (!ctx || !ctx->canvas || !ctx->buf) {
+    buf->header.cf = LV_COLOR_FORMAT_ARGB8888;
+    lv_draw_buf_clear(buf, NULL);
+    lv_obj_t *tmp = lv_canvas_create(scr);
+    if (!tmp) {
         return;
     }
-    float w = (float)ctx->buf->header.w;
-    float h = (float)ctx->buf->header.h;
+    lv_obj_set_hidden(tmp, true);
+    lv_obj_set_ignore_layout(tmp, true);
+    lv_canvas_set_draw_buf(tmp, buf);
 
     lv_layer_t layer;
-    lv_canvas_init_layer(ctx->canvas, &layer);
-
-    lv_draw_vector_dsc_t *dsc = lv_draw_vector_dsc_create(&layer);
-    lv_vector_path_t *bg = lv_vector_path_create(LV_VECTOR_PATH_QUALITY_MEDIUM);
-    lv_vector_path_append_rectangle(bg, 0.0f, 0.0f, w, h, 0, 0);
-
-    lv_grad_stop_t stops[3] = {
-        { .color = ui_color(ctx->top),          .opa = LV_OPA_COVER, .frac = 0 },
-        { .color = ui_color(ctx->middle),       .opa = LV_OPA_COVER, .frac = 89 },
-        { .color = ui_color(UI_COL_BACKGROUND), .opa = LV_OPA_COVER, .frac = 184 },
-    };
-    lv_draw_vector_dsc_set_fill_opa(dsc, LV_OPA_COVER);
-    lv_draw_vector_dsc_set_fill_linear_gradient(dsc, 0.0f, 0.0f, 0.0f, h);
-    lv_draw_vector_dsc_set_fill_gradient_color_stops(dsc, stops, 3);
-    lv_draw_vector_dsc_set_stroke_opa(dsc, LV_OPA_TRANSP);
-    lv_draw_vector_dsc_add_path(dsc, bg);
-
-    lv_vector_path_t *glow = lv_vector_path_create(LV_VECTOR_PATH_QUALITY_MEDIUM);
-    float cx = w * 0.85f;
-    float cy = 0.0f;
-    float rad = w * 0.55f;
-    lv_fpoint_t c = { cx, cy };
-    lv_vector_path_append_circle(glow, &c, rad, rad);
-    lv_grad_stop_t gstops[2] = {
-        { .color = ui_color(ctx->glow), .opa = 128, .frac = 0 },
-        { .color = ui_color(ctx->glow), .opa = 0,   .frac = 179 },
-    };
-    lv_draw_vector_dsc_set_fill_radial_gradient(dsc, cx, cy, rad);
-    lv_draw_vector_dsc_set_fill_gradient_color_stops(dsc, gstops, 2);
-    lv_draw_vector_dsc_add_path(dsc, glow);
-
-    lv_draw_vector(dsc);
-    lv_vector_path_delete(glow);
-    lv_vector_path_delete(bg);
-    lv_draw_vector_dsc_delete(dsc);
-
-    lv_canvas_finish_layer(ctx->canvas, &layer);
+    lv_canvas_init_layer(tmp, &layer);
+    paint(&layer, 0.0f, 0.0f, (float)buf->header.w, (float)buf->header.h, user);
+    lv_canvas_finish_layer(tmp, &layer);
+    lv_obj_delete(tmp);
+    /* ThorVG outputs premultiplied ARGB8888; tag the buffer so LVGL does not premultiply twice. */
+    buf->header.cf = LV_COLOR_FORMAT_ARGB8888_PREMULTIPLIED;
 }
 
-void ui_attach_backdrop(lv_obj_t *scr) {
-    int32_t w = lv_obj_get_width(scr);
-    int32_t h = lv_obj_get_height(scr);
+static void refresh_argb_cache(lv_draw_buf_t **slot, lv_obj_t *obj, bool active,
+                               vector_paint_fn_t paint, void *user) {
+    int32_t w = 0;
+    int32_t h = 0;
+    if (active) {
+        lv_obj_update_layout(obj);
+        w = lv_obj_get_width(obj);
+        h = lv_obj_get_height(obj);
+    }
+    if (!active || w <= 0 || h <= 0) {
+        if (*slot) {
+            lv_draw_buf_destroy(*slot);
+            *slot = NULL;
+        }
+        return;
+    }
+    if (!*slot || (int32_t)(*slot)->header.w != w || (int32_t)(*slot)->header.h != h) {
+        if (*slot) {
+            lv_draw_buf_destroy(*slot);
+        }
+        *slot = lv_draw_buf_create((uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+        if (!*slot) {
+            return;
+        }
+    }
+    render_to_argb_buf(*slot, paint, user);
+}
+
+static bool cached_buf_matches(lv_draw_buf_t *buf, lv_obj_t *obj, bool active) {
+    if (!active) {
+        return buf == NULL;
+    }
+    lv_obj_update_layout(obj);
+    int32_t w = lv_obj_get_width(obj);
+    int32_t h = lv_obj_get_height(obj);
     if (w <= 0 || h <= 0) {
-        return;
+        return buf == NULL;
     }
-    backdrop_ctx_t *ctx = (backdrop_ctx_t *)calloc(1, sizeof(*ctx));
-    if (!ctx) {
-        return;
-    }
-    ctx->buf = lv_draw_buf_create((uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_XRGB8888, LV_STRIDE_AUTO);
-    if (!ctx->buf) {
-        free(ctx);
-        return;
-    }
-    ctx->top = 0x111a3au;
-    ctx->middle = 0x0b1128u;
-    ctx->glow = 0x3b3f8au;
-    ctx->scr = scr;
-
-    ctx->canvas = lv_canvas_create(scr);
-    if (!ctx->canvas) {
-        lv_draw_buf_destroy(ctx->buf);
-        free(ctx);
-        return;
-    }
-    lv_obj_remove_style_all(ctx->canvas);
-    lv_obj_set_pos(ctx->canvas, 0, 0);
-    lv_obj_set_size(ctx->canvas, w, h);
-    lv_obj_set_clickable(ctx->canvas, false);
-    ui_set_scrollable(ctx->canvas, false);
-    lv_canvas_set_draw_buf(ctx->canvas, ctx->buf);
-    lv_obj_add_event_cb(ctx->canvas, backdrop_delete_cb, LV_EVENT_DELETE, ctx);
-    lv_obj_set_user_data(scr, ctx);
-
-    render_backdrop_canvas(ctx);
+    return buf != NULL && (int32_t)buf->header.w == w && (int32_t)buf->header.h == h;
 }
 
-void ui_backdrop_update(lv_obj_t *scr, const ui_backdrop_t *b) {
-    backdrop_ctx_t *ctx = scr ? (backdrop_ctx_t *)lv_obj_get_user_data(scr) : NULL;
-    if (!ctx || !b) {
-        return;
+static bool blit_cached_buf(lv_layer_t *layer, const lv_area_t *a, lv_draw_buf_t *buf) {
+    if (!buf) {
+        return false;
     }
-    if (ctx->top == b->top && ctx->middle == b->middle && ctx->glow == b->glow) {
-        return;
+    int32_t w = a->x2 - a->x1 + 1;
+    int32_t h = a->y2 - a->y1 + 1;
+    if ((int32_t)buf->header.w != w || (int32_t)buf->header.h != h) {
+        return false;
     }
-    ctx->top = b->top;
-    ctx->middle = b->middle;
-    ctx->glow = b->glow;
-    render_backdrop_canvas(ctx);
+    lv_draw_image_dsc_t img;
+    lv_draw_image_dsc_init(&img);
+    img.src = buf;
+    lv_draw_image(layer, &img, a);
+    return true;
 }
 
 /* ---------- 2. Fritsch-Carlson Monotone Cubic Bezier Curve ---------- */
@@ -145,31 +103,31 @@ typedef struct {
     ui_cubic_seg_t *segs;
     int32_t seg_count;
     ui_curve_style_t style;
+    lv_draw_buf_t *buf;
 } curve_ctx_t;
 
 static void curve_delete_cb(lv_event_t *e) {
     curve_ctx_t *ctx = (curve_ctx_t *)lv_event_get_user_data(e);
     if (ctx) {
+        if (ctx->buf) {
+            lv_draw_buf_destroy(ctx->buf);
+        }
         free(ctx->segs);
         free(ctx);
     }
 }
 
-static void draw_curve_cb(lv_event_t *e) {
-    curve_ctx_t *ctx = (curve_ctx_t *)lv_event_get_user_data(e);
+static void paint_curve_into(lv_layer_t *layer, float ax, float ay, float aw, float ah, void *user) {
+    curve_ctx_t *ctx = (curve_ctx_t *)user;
     if (!ctx || ctx->seg_count <= 0 || !ctx->segs) {
         return;
     }
-    lv_obj_t *obj = lv_event_get_target_obj(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t a;
-    lv_obj_get_coords(obj, &a);
     float sc = ui_scale();
     float pad_x = ctx->style.draw_now_dot ? 5.5f * sc : 0.0f;
-    float x0 = (float)a.x1 + pad_x;
-    float y0 = (float)a.y1;
-    float w = (float)(a.x2 - a.x1 + 1) - 2.0f * pad_x;
-    float h = (float)(a.y2 - a.y1 + 1);
+    float x0 = ax + pad_x;
+    float y0 = ay;
+    float w = aw - 2.0f * pad_x;
+    float h = ah;
     if (w <= 1.0f || h <= 1.0f) {
         return;
     }
@@ -263,6 +221,22 @@ static void draw_curve_cb(lv_event_t *e) {
     lv_draw_vector_dsc_delete(dsc);
 }
 
+static void draw_curve_cb(lv_event_t *e) {
+    curve_ctx_t *ctx = (curve_ctx_t *)lv_event_get_user_data(e);
+    if (!ctx || ctx->seg_count <= 0 || !ctx->segs) {
+        return;
+    }
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    if (blit_cached_buf(layer, &a, ctx->buf)) {
+        return;
+    }
+    paint_curve_into(layer, (float)a.x1, (float)a.y1,
+                     (float)(a.x2 - a.x1 + 1), (float)(a.y2 - a.y1 + 1), ctx);
+}
+
 void ui_attach_curve(lv_obj_t *obj, const ui_curve_style_t *style) {
     curve_ctx_t *ctx = (curve_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
@@ -275,27 +249,46 @@ void ui_attach_curve(lv_obj_t *obj, const ui_curve_style_t *style) {
     lv_obj_add_event_cb(obj, curve_delete_cb, LV_EVENT_DELETE, ctx);
 }
 
+static bool curve_style_eq(const ui_curve_style_t *a, const ui_curve_style_t *b) {
+    return a->stroke_a == b->stroke_a && a->stroke_b == b->stroke_b &&
+           a->fill_col == b->fill_col && a->fill_opa == b->fill_opa &&
+           a->stroke_width_logical == b->stroke_width_logical &&
+           a->draw_now_dot == b->draw_now_dot;
+}
+
 void ui_curve_update(lv_obj_t *obj, const ui_curve_t *curve, const ui_curve_style_t *style) {
     curve_ctx_t *ctx = (curve_ctx_t *)ui_find_event_ctx(obj, draw_curve_cb);
     if (!ctx) {
         return;
     }
+    bool style_same = !style || curve_style_eq(&ctx->style, style);
+    int32_t new_cnt = (curve && curve->segs && curve->seg_count > 0) ? curve->seg_count : 0;
+    size_t bytes = (size_t)new_cnt * sizeof(ui_cubic_seg_t);
+    bool data_same = (new_cnt == ctx->seg_count) &&
+                     (new_cnt == 0 ||
+                      (ctx->start_x == curve->start_x && ctx->start_y == curve->start_y &&
+                       ctx->segs && memcmp(ctx->segs, curve->segs, bytes) == 0));
+    if (style_same && data_same && cached_buf_matches(ctx->buf, obj, new_cnt > 0)) {
+        return;
+    }
     if (style) {
         ctx->style = *style;
     }
-    free(ctx->segs);
-    ctx->segs = NULL;
-    ctx->seg_count = 0;
-    if (curve && curve->segs && curve->seg_count > 0) {
-        size_t bytes = (size_t)curve->seg_count * sizeof(ui_cubic_seg_t);
-        ctx->segs = (ui_cubic_seg_t *)malloc(bytes);
-        if (ctx->segs) {
-            memcpy(ctx->segs, curve->segs, bytes);
-            ctx->seg_count = curve->seg_count;
-            ctx->start_x = curve->start_x;
-            ctx->start_y = curve->start_y;
+    if (!data_same) {
+        free(ctx->segs);
+        ctx->segs = NULL;
+        ctx->seg_count = 0;
+        if (new_cnt > 0) {
+            ctx->segs = (ui_cubic_seg_t *)malloc(bytes);
+            if (ctx->segs) {
+                memcpy(ctx->segs, curve->segs, bytes);
+                ctx->seg_count = new_cnt;
+                ctx->start_x = curve->start_x;
+                ctx->start_y = curve->start_y;
+            }
         }
     }
+    refresh_argb_cache(&ctx->buf, obj, ctx->seg_count > 0 && ctx->segs != NULL, paint_curve_into, ctx);
     lv_obj_invalidate(obj);
 }
 
@@ -458,22 +451,25 @@ typedef struct {
     float cy_frac;
     float r_frac;
     float radius_logical;
+    lv_draw_buf_t *buf;
 } tile_glow_ctx_t;
 
-static void draw_tile_glow_cb(lv_event_t *e) {
+static void tile_glow_delete_cb(lv_event_t *e) {
     tile_glow_ctx_t *ctx = (tile_glow_ctx_t *)lv_event_get_user_data(e);
+    if (ctx) {
+        if (ctx->buf) {
+            lv_draw_buf_destroy(ctx->buf);
+        }
+        free(ctx);
+    }
+}
+
+static void paint_tile_glow_into(lv_layer_t *layer, float x1, float y1, float w, float h, void *user) {
+    tile_glow_ctx_t *ctx = (tile_glow_ctx_t *)user;
     if (!ctx || !ctx->active || ctx->opa == 0) {
         return;
     }
-    lv_obj_t *obj = lv_event_get_target_obj(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t a;
-    lv_obj_get_coords(obj, &a);
     float sc = ui_scale();
-    float x1 = (float)a.x1;
-    float y1 = (float)a.y1;
-    float w = (float)(a.x2 - a.x1 + 1);
-    float h = (float)(a.y2 - a.y1 + 1);
     float r = ctx->radius_logical * sc;
 
     lv_draw_vector_dsc_t *dsc = lv_draw_vector_dsc_create(layer);
@@ -502,6 +498,22 @@ static void draw_tile_glow_cb(lv_event_t *e) {
     lv_draw_vector_dsc_delete(dsc);
 }
 
+static void draw_tile_glow_cb(lv_event_t *e) {
+    tile_glow_ctx_t *ctx = (tile_glow_ctx_t *)lv_event_get_user_data(e);
+    if (!ctx || !ctx->active || ctx->opa == 0) {
+        return;
+    }
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    if (blit_cached_buf(layer, &a, ctx->buf)) {
+        return;
+    }
+    paint_tile_glow_into(layer, (float)a.x1, (float)a.y1,
+                         (float)(a.x2 - a.x1 + 1), (float)(a.y2 - a.y1 + 1), ctx);
+}
+
 void ui_attach_tile_glow(lv_obj_t *obj) {
     tile_glow_ctx_t *ctx = (tile_glow_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
@@ -509,7 +521,7 @@ void ui_attach_tile_glow(lv_obj_t *obj) {
     }
     ctx->radius_logical = UI_RADIUS_LOGICAL;
     lv_obj_add_event_cb(obj, draw_tile_glow_cb, LV_EVENT_DRAW_MAIN_BEGIN, ctx);
-    lv_obj_add_event_cb(obj, free_ctx_on_delete, LV_EVENT_DELETE, ctx);
+    lv_obj_add_event_cb(obj, tile_glow_delete_cb, LV_EVENT_DELETE, ctx);
 }
 
 void ui_tile_glow_update(lv_obj_t *obj, bool active, ui_rgb_t color, uint8_t opa,
@@ -521,7 +533,8 @@ void ui_tile_glow_update(lv_obj_t *obj, bool active, ui_rgb_t color, uint8_t opa
     }
     if (ctx->active == active && ctx->color == color && ctx->opa == opa &&
         ctx->radial == radial && ctx->cx_frac == cx_frac && ctx->cy_frac == cy_frac &&
-        ctx->r_frac == r_frac && ctx->radius_logical == radius_logical) {
+        ctx->r_frac == r_frac && ctx->radius_logical == radius_logical &&
+        cached_buf_matches(ctx->buf, obj, active && opa > 0)) {
         return;
     }
     ctx->active = active;
@@ -532,5 +545,6 @@ void ui_tile_glow_update(lv_obj_t *obj, bool active, ui_rgb_t color, uint8_t opa
     ctx->cy_frac = cy_frac;
     ctx->r_frac = r_frac;
     ctx->radius_logical = radius_logical;
+    refresh_argb_cache(&ctx->buf, obj, ctx->active && ctx->opa > 0, paint_tile_glow_into, ctx);
     lv_obj_invalidate(obj);
 }

@@ -80,7 +80,7 @@ static lv_obj_t *make_ctrl_btn(lv_obj_t *parent, const char *glyph, const lv_fon
     lv_obj_set_style_radius(btn, bh / 2, 0);
     lv_obj_set_style_bg_color(btn, ui_color(UI_COL_BRIGHT), 0);
     lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(btn, UI_OPA_PRESSED, LV_STATE_PRESSED);
+    ui_set_press_feedback(btn);
     lv_obj_set_clickable(btn, true);
     ui_set_scrollable(btn, false);
     lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, ctx);

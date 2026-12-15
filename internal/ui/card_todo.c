@@ -178,7 +178,7 @@ void ui_card_todo_update(lv_obj_t *obj, const ui_todo_t *t) {
             lv_obj_add_event_cb(row, todo_item_delete_cb, LV_EVENT_DELETE, ictx);
             if (!item->ticked) {
                 lv_obj_set_clickable(row, true);
-                lv_obj_set_style_bg_opa(row, UI_OPA_WASH, LV_STATE_PRESSED);
+                ui_set_press_feedback(row);
                 lv_obj_add_event_cb(row, todo_item_click_cb, LV_EVENT_CLICKED, ictx);
             }
         }

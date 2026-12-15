@@ -76,7 +76,7 @@ static lv_obj_t *make_arrow_btn(lv_obj_t *parent, const char *glyph,
     lv_obj_set_style_radius(btn, sz / 2, 0);
     lv_obj_set_style_bg_color(btn, ui_color(UI_COL_BRIGHT), 0);
     lv_obj_set_style_bg_opa(btn, UI_OPA_WELL, 0);
-    lv_obj_set_style_bg_opa(btn, UI_OPA_PRESSED, LV_STATE_PRESSED);
+    ui_set_press_feedback(btn);
     lv_obj_set_clickable(btn, true);
     ui_set_scrollable(btn, false);
     lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, ctx);
@@ -230,6 +230,8 @@ lv_obj_t *ui_card_calendar_create(lv_obj_t *parent, int page, int section, int c
         lv_obj_remove_style_all(cell->cell);
         lv_obj_set_pos(cell->cell, cx, row * cell_h);
         lv_obj_set_size(cell->cell, cw, cell_h);
+        lv_obj_set_style_radius(cell->cell, ui_S(sc, 10.0f), 0);
+        ui_set_press_feedback(cell->cell);
         lv_obj_set_clickable(cell->cell, true);
         ui_set_scrollable(cell->cell, false);
         lv_obj_add_event_cb(cell->cell, cal_day_click_cb, LV_EVENT_CLICKED, cell);

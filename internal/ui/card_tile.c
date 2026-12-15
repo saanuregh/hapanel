@@ -371,7 +371,7 @@ lv_obj_t *ui_card_tile_create(lv_obj_t *parent, int page, int section, int card,
     float sc = ui_scale();
     int32_t h = t ? tile_height_for(sc, t) : ui_S(sc, 78.0f);
     lv_obj_t *obj = ui_make_card(parent, width, h);
-    lv_obj_set_style_bg_opa(obj, UI_OPA_PRESSED + 10, LV_STATE_PRESSED);
+    ui_set_press_feedback(obj);
     ui_attach_tile_glow(obj);
 
     tile_ctx_t *ctx = (tile_ctx_t *)calloc(1, sizeof(*ctx));

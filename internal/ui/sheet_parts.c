@@ -268,6 +268,7 @@ void ui_sheet_build_swatches(lv_obj_t *parent, int32_t width, const ui_sheet_t *
             lv_obj_set_style_border_color(dot, ui_color(UI_COL_BRIGHT), 0);
             lv_obj_set_style_border_opa(dot, LV_OPA_COVER, 0);
         }
+        lv_obj_set_style_opa(dot, 180, LV_STATE_PRESSED);
         lv_obj_set_clickable(dot, true);
         ui_set_scrollable(dot, false);
         lv_obj_add_event_cb(dot, swatch_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -314,9 +315,11 @@ void ui_sheet_build_presets(lv_obj_t *parent, int32_t width, const ui_sheet_t *s
             lv_obj_set_style_border_width(pill, bw, 0);
             lv_obj_set_style_border_color(pill, ui_color(s->accent), 0);
             lv_obj_set_style_border_opa(pill, 153, 0);
+            lv_obj_set_style_opa(pill, 180, LV_STATE_PRESSED);
         } else {
             lv_obj_set_style_bg_color(pill, ui_color(UI_COL_BRIGHT), 0);
             lv_obj_set_style_bg_opa(pill, UI_OPA_WELL, 0);
+            ui_set_press_feedback(pill);
         }
         lv_obj_set_clickable(pill, true);
         ui_set_scrollable(pill, false);
@@ -353,9 +356,11 @@ void ui_sheet_build_power(lv_obj_t *parent, int32_t width, const ui_sheet_t *s) 
     if (s->on) {
         lv_obj_set_style_bg_color(btn, ui_color(s->accent), 0);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+        lv_obj_set_style_opa(btn, 180, LV_STATE_PRESSED);
     } else {
         lv_obj_set_style_bg_color(btn, ui_color(UI_COL_BRIGHT), 0);
         lv_obj_set_style_bg_opa(btn, UI_OPA_LINE, 0);
+        ui_set_press_feedback(btn);
     }
     lv_obj_set_clickable(btn, true);
     ui_set_scrollable(btn, false);

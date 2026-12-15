@@ -30,6 +30,7 @@ let
     "-lfreetype"
     "-lstdc++"
     "-lm"
+    "-lpthread"
   ]
   ++ lib.optionals isDesktop [ "-lSDL2" ]
   ++ lib.optionals isKiosk [
@@ -52,6 +53,10 @@ stdenv.mkDerivation rec {
     rev = "v${version}";
     hash = "sha256-CF+Vd0f+oONispeiPZpnnLwlBm/EQsJWa177SgNB9Oo=";
   };
+
+  # Serialize ThorVG SwCanvas lifecycle across LVGL swdraw pthread workers; upstream ThorVG
+  # mutates non-atomic rendererCnt and static ImageLoader::cs inside tvg_swcanvas_create/destroy.
+  patches = [ ./lvgl-thorvg-serialize.patch ];
 
   nativeBuildInputs = [
     cmake

@@ -35,7 +35,8 @@
 #define UI_OPA_LINE         0x14
 #define UI_OPA_BORDER       0x18
 #define UI_OPA_CARD         0x1a
-#define UI_OPA_PRESSED      0x1c
+#define UI_OPA_PRESSED      0x4c
+#define UI_OPA_PRESSED_BDR  0x66
 #define UI_OPA_TRACK        0x26
 #define UI_OPA_HANDLE       0x30
 
@@ -111,6 +112,7 @@ lv_font_t *ui_font_icon(float logical_px);
 
 /* Shared widget helpers (theme.c) */
 void ui_set_scrollable(lv_obj_t *obj, bool scrollable);
+void ui_set_press_feedback(lv_obj_t *obj);
 lv_obj_t *ui_make_card(lv_obj_t *parent, int32_t w, int32_t h);
 lv_obj_t *ui_make_label(lv_obj_t *parent, const char *text, const lv_font_t *font, ui_rgb_t rgb);
 void ui_set_label_text(lv_obj_t *label, const char *text);
