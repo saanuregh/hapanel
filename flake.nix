@@ -81,6 +81,7 @@
             packages = [
               pkgs.go
               pkgs.pkg-config
+              pkgs.alsa-lib
               pkgs.cmake
               pkgs.ninja
               pkgs.nfpm
@@ -94,6 +95,7 @@
             packages = [
               pkgs.go
               pkgs.pkg-config
+              pkgs.alsa-lib
               pkgs.lvgl-desktop
             ];
           };
@@ -105,8 +107,8 @@
         let
           pkgs = pkgsFor system;
           formatter = import ./nix/formatter.nix pkgs;
-          evalModule =
-            extra:
+          evalModuleWithExtra =
+            hapanelExtra: extraModules:
             (nixpkgs.lib.nixosSystem {
               inherit system;
               modules = [
@@ -123,10 +125,12 @@
                     url = "https://ha.example.com";
                     tokenFile = "/var/lib/hapanel/ha-token";
                   }
-                  // extra;
+                  // hapanelExtra;
                 }
-              ];
+              ]
+              ++ extraModules;
             }).config;
+          evalModule = extra: evalModuleWithExtra extra [ ];
           explicitCfg = evalModule {
             scaleFactor = 2.5;
             backlight = {
@@ -143,8 +147,59 @@
               device = "auto";
             };
           };
+          pipewireCfg =
+            evalModuleWithExtra
+              {
+                # Use a lightweight package so nixos-module can inspect the generated hapanel.toml
+                # without building the Go binary.
+                package = pkgs.bash;
+                audio = {
+                  enable = true;
+                  volume = 40;
+                  muteAtNight = true;
+                };
+              }
+              [
+                {
+                  services.pipewire = {
+                    enable = true;
+                    systemWide = true;
+                    alsa.enable = true;
+                  };
+                }
+              ];
+          pipewireNoAlsaCfg =
+            evalModuleWithExtra
+              {
+                audio.enable = true;
+              }
+              [
+                {
+                  services.pipewire = {
+                    enable = true;
+                    systemWide = true;
+                    alsa.enable = false;
+                  };
+                }
+              ];
+          zeroVolAudioCfg = evalModule {
+            audio = {
+              enable = true;
+              volume = 0;
+            };
+          };
+          alsaCfg = evalModule {
+            audio.enable = true;
+          };
           explicitSvc = explicitCfg.systemd.services.hapanel;
           autoSvc = autoCfg.systemd.services.hapanel;
+          pipewireSvc = pipewireCfg.systemd.services.hapanel;
+          pipewireNoAlsaSvc = pipewireNoAlsaCfg.systemd.services.hapanel;
+          zeroVolAudioSvc = zeroVolAudioCfg.systemd.services.hapanel;
+          alsaSvc = alsaCfg.systemd.services.hapanel;
+          pipewireConfigFile = nixpkgs.lib.last (
+            nixpkgs.lib.splitString " --config " pipewireSvc.serviceConfig.ExecStart
+          );
           refuses = extra: !(builtins.tryEval (evalModule extra).system.build.toplevel.drvPath).success;
           expectations = {
             "token loaded via LoadCredential only" =
@@ -177,6 +232,41 @@
               && autoSvc.environment.XDG_CACHE_HOME == "/var/cache/hapanel"
               && !(explicitSvc.serviceConfig ? CacheDirectory)
               && !(explicitSvc.environment ? XDG_CACHE_HOME);
+            "default haptics auto and audio off keep audio sandboxing closed" =
+              explicitCfg.services.hapanel.haptics == "auto"
+              && !explicitCfg.services.hapanel.audio.enable
+              && !(builtins.elem "pipewire" explicitSvc.serviceConfig.SupplementaryGroups)
+              && !(builtins.elem "audio" explicitSvc.serviceConfig.SupplementaryGroups)
+              && !(builtins.elem "/dev/snd" explicitSvc.serviceConfig.BindPaths)
+              && !(builtins.elem "char-alsa rw" explicitSvc.serviceConfig.DeviceAllow)
+              && !(explicitSvc.environment ? PIPEWIRE_RUNTIME_DIR)
+              && !(builtins.elem "pipewire.service" explicitSvc.after);
+            "system-wide PipeWire audio grants pipewire group and runtime dir without /dev/snd" =
+              builtins.elem "pipewire" pipewireSvc.serviceConfig.SupplementaryGroups
+              && pipewireSvc.environment.PIPEWIRE_RUNTIME_DIR == "/run/pipewire"
+              && builtins.elem "pipewire.service" pipewireSvc.after
+              && builtins.elem "wireplumber.service" pipewireSvc.after
+              && !(builtins.elem "audio" pipewireSvc.serviceConfig.SupplementaryGroups)
+              && !(builtins.elem "/dev/snd" pipewireSvc.serviceConfig.BindPaths)
+              && !(builtins.elem "char-alsa rw" pipewireSvc.serviceConfig.DeviceAllow);
+            "direct ALSA audio grants audio group and /dev/snd without pipewire" =
+              builtins.elem "audio" alsaSvc.serviceConfig.SupplementaryGroups
+              && builtins.elem "/dev/snd" alsaSvc.serviceConfig.BindPaths
+              && builtins.elem "char-alsa rw" alsaSvc.serviceConfig.DeviceAllow
+              && !(builtins.elem "pipewire" alsaSvc.serviceConfig.SupplementaryGroups)
+              && !(alsaSvc.environment ? PIPEWIRE_RUNTIME_DIR)
+              && !(builtins.elem "pipewire.service" alsaSvc.after);
+            "system-wide PipeWire without alsa.enable falls back to direct ALSA" =
+              builtins.elem "audio" pipewireNoAlsaSvc.serviceConfig.SupplementaryGroups
+              && builtins.elem "/dev/snd" pipewireNoAlsaSvc.serviceConfig.BindPaths
+              && builtins.elem "char-alsa rw" pipewireNoAlsaSvc.serviceConfig.DeviceAllow
+              && !(builtins.elem "pipewire" pipewireNoAlsaSvc.serviceConfig.SupplementaryGroups)
+              && !(pipewireNoAlsaSvc.environment ? PIPEWIRE_RUNTIME_DIR);
+            "audio with volume = 0 keeps audio sandboxing closed" =
+              !(builtins.elem "pipewire" zeroVolAudioSvc.serviceConfig.SupplementaryGroups)
+              && !(builtins.elem "audio" zeroVolAudioSvc.serviceConfig.SupplementaryGroups)
+              && !(builtins.elem "/dev/snd" zeroVolAudioSvc.serviceConfig.BindPaths)
+              && !(builtins.elem "char-alsa rw" zeroVolAudioSvc.serviceConfig.DeviceAllow);
             "refuses /nix/store tokenFile" = refuses { tokenFile = "/nix/store/fake-token"; };
             "refuses nightPercent > dayPercent" = refuses {
               backlight = {
@@ -186,6 +276,19 @@
               };
             };
             "refuses removed femtovg renderer" = refuses { renderer = "femtovg"; };
+            "refuses invalid haptics path" = refuses { haptics = "/tmp/foo"; };
+            "refuses empty audio device" = refuses {
+              audio = {
+                enable = true;
+                device = "";
+              };
+            };
+            "refuses audio device = off when audio.enable is true" = refuses {
+              audio = {
+                enable = true;
+                device = "off";
+              };
+            };
           };
           failures = nixpkgs.lib.attrNames (nixpkgs.lib.filterAttrs (_: ok: !ok) expectations);
         in
@@ -204,7 +307,14 @@
           '';
           nixos-module = pkgs.runCommand "hapanel-nixos-module" { } ''
             ${nixpkgs.lib.concatMapStrings (f: "echo ${nixpkgs.lib.escapeShellArg "FAIL: ${f}"}\n") failures}
-            ${if failures == [ ] then "touch $out" else "exit 1"}
+            ${if failures == [ ] then "" else "exit 1"}
+            config_file=${nixpkgs.lib.escapeShellArg pipewireConfigFile}
+            grep -Fxq 'haptics = "auto"' "$config_file" || { echo "FAIL: missing haptics in hapanel.toml"; exit 1; }
+            grep -Fxq '[audio]' "$config_file" || { echo "FAIL: missing [audio] in hapanel.toml"; exit 1; }
+            grep -Fxq 'device = "default"' "$config_file" || { echo "FAIL: missing audio.device in hapanel.toml"; exit 1; }
+            grep -Fxq 'volume = 40' "$config_file" || { echo "FAIL: missing audio.volume in hapanel.toml"; exit 1; }
+            grep -Fxq 'mute_at_night = true' "$config_file" || { echo "FAIL: missing audio.mute_at_night in hapanel.toml"; exit 1; }
+            touch $out
           '';
         }
       );

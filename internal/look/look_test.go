@@ -219,6 +219,45 @@ func TestBackdropSky(t *testing.T) {
 	}
 }
 
+func TestIsNight(t *testing.T) {
+	sun := func(state string, elev float64) *EntityInfo {
+		return fakeEntity(state, map[string]any{"elevation": elev})
+	}
+	cases := []struct {
+		name string
+		sun  *EntityInfo
+		hour int
+		want bool
+	}{
+		{"elev below twilight", sun("above_horizon", -6.1), 12, true},
+		{"elev deep night", sun("below_horizon", -20), 12, true},
+		{"elev at twilight boundary", sun("below_horizon", -6.0), 23, false},
+		{"elev twilight", sun("above_horizon", -3.0), 23, false},
+		{"elev day", sun("above_horizon", 40.0), 23, false},
+		{"state below_horizon no elev", fakeEntity("below_horizon", nil), 12, true},
+		{"state above_horizon no elev", fakeEntity("above_horizon", nil), 23, false},
+		{"nil sun midnight", nil, 0, true},
+		{"nil sun 5am", nil, 5, true},
+		{"nil sun 6am", nil, 6, false},
+		{"nil sun noon", nil, 12, false},
+		{"nil sun 17", nil, 17, false},
+		{"nil sun 18", nil, 18, true},
+		{"nil sun 23", nil, 23, true},
+	}
+	for _, tc := range cases {
+		if got := IsNight(tc.sun, tc.hour); got != tc.want {
+			t.Errorf("%s: IsNight = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	midnight := sun("below_horizon", -40)
+	if BackdropSky("rainy", midnight, 2) != SkyRain {
+		t.Fatal("BackdropSky should preserve Rain > Night priority")
+	}
+	if !IsNight(midnight, 2) {
+		t.Fatal("IsNight should report true at midnight regardless of rain")
+	}
+}
+
 func TestForecastParseAndWeather(t *testing.T) {
 	kind, entries, ok := ParseForecast(map[string]any{
 		"type": "daily",

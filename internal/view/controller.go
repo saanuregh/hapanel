@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/saanuregh/hapanel/internal/dashboard"
+	"github.com/saanuregh/hapanel/internal/feedback"
 	"github.com/saanuregh/hapanel/internal/ha"
-	"github.com/saanuregh/hapanel/internal/icons"
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/sys"
 )
@@ -62,6 +62,13 @@ func WithWatchdog(interval time.Duration, notify func()) Option {
 	}
 }
 
+// WithFeedback configures the optional haptic/audio feedback player.
+func WithFeedback(p feedback.Player) Option {
+	return func(c *Controller) {
+		c.feedback = p
+	}
+}
+
 // Controller owns all live UI state, builds snapshots, diffs pages, routes user
 // events to HA commands, and drives the single-threaded Scheduler.
 type Controller struct {
@@ -103,6 +110,7 @@ type Controller struct {
 
 	watchdogInterval time.Duration
 	onWatchdog       func()
+	feedback         feedback.Player
 }
 
 // NewController creates a view controller wired to renderer and cmds.
@@ -127,6 +135,10 @@ func NewController(renderer Renderer, cmds chan<- ha.Command, opts ...Option) *C
 		opt(c)
 	}
 	now := c.localNow()
+	c.night = look.IsNight(nil, now.Hour())
+	if c.feedback != nil {
+		c.feedback.SetNight(c.night)
+	}
 	c.sched = NewScheduler(now)
 	if c.watchdogInterval > 0 {
 		c.sched.SetWatchdog(c.watchdogInterval, now)
@@ -255,8 +267,14 @@ func (c *Controller) Apply(u ha.Update) {
 			}
 			touched = append(touched, ch.EntityID)
 		}
+		confirmedBusy := false
 		for _, eid := range touched {
-			c.noteEntityUpdated(eid)
+			if c.noteEntityUpdated(eid) {
+				confirmedBusy = true
+			}
+		}
+		if confirmedBusy {
+			c.play(feedback.CueConfirm)
 		}
 		c.refreshEntities(touched)
 		c.updateMediaProgress()
@@ -368,21 +386,32 @@ func (c *Controller) HandleEvent(ev Event) {
 		c.tapped(ev.Page, ev.Section, ev.Card)
 	case EventHold:
 		c.touched(now)
-		c.held(ev.Page, ev.Section, ev.Card)
+		if c.held(ev.Page, ev.Section, ev.Card) {
+			c.play(feedback.CueHold)
+		}
 	case EventHoldEntity:
 		c.touched(now)
 		c.openEntity(ev.Name, "")
+		c.play(feedback.CueTap)
 	case EventCardAction:
 		c.touched(now)
 		c.cardAction(ev.Page, ev.Section, ev.Card, ev.Name, ev.Value)
 	case EventPageChanged:
 		c.touched(now)
 		clamped := c.clampPage(ev.Page)
+		changed := clamped != c.currentPage
 		c.setCurrentPage(clamped)
+		if changed {
+			c.play(feedback.CueTick)
+		}
 	case EventSheetClosed:
 		c.touched(now)
+		wasOpen := c.OpenSheet != nil
 		c.OpenSheet = nil
 		c.renderer.SetSheet(false, SheetView{})
+		if wasOpen {
+			c.play(feedback.CueTick)
+		}
 	case EventSheetToggle:
 		c.touched(now)
 		c.sheetToggle()
@@ -459,6 +488,20 @@ func (c *Controller) setMotion(lively, resting bool) {
 	c.renderer.SetMotion(lively, resting)
 }
 
+func (c *Controller) play(cue feedback.Cue) {
+	if c.feedback != nil {
+		c.feedback.Play(cue)
+	}
+}
+
+func (c *Controller) setNight(night bool) {
+	c.night = night
+	c.updateBrightness()
+	if c.feedback != nil {
+		c.feedback.SetNight(night)
+	}
+}
+
 func (c *Controller) updateBrightness() {
 	bright := !c.night || c.lively
 	if bright == c.bright {
@@ -466,52 +509,6 @@ func (c *Controller) updateBrightness() {
 	}
 	c.bright = bright
 	c.renderer.SetBrightness(bright)
-}
-
-func (c *Controller) isStatsPage() bool {
-	return c.statsEnabled && c.currentPage == c.haPageCount()
-}
-
-func (c *Controller) syncStatsShown() {
-	c.setStatsShown(c.isStatsPage())
-}
-
-func (c *Controller) setStatsShown(shown bool) {
-	if shown == c.statsShown {
-		return
-	}
-	c.statsShown = shown
-	now := c.localNow()
-	c.sched.SetStatsShown(shown, now)
-	if shown {
-		// CPU use is measured from this visit's first sample, not from the last visit.
-		c.statsSampler = sys.Sampler{}
-		c.sampleStats()
-	}
-}
-
-func (c *Controller) sampleStats() {
-	stats := c.statsSampler.Sample(c.statsRoot)
-	var bat *sys.Battery
-	hasBat := c.batteryDir != ""
-	if hasBat {
-		bat = sys.ReadBattery(c.batteryDir)
-	}
-	rows := sys.Rows(stats, bat, hasBat)
-	tiles := make([]StatTileView, len(rows))
-	for i, r := range rows {
-		tiles[i] = StatTileView{
-			Label: r.Label,
-			Value: r.Value,
-			Glyph: icons.Named(r.Icon),
-			Tone:  r.Tone,
-		}
-	}
-	if slices.Equal(c.lastStats, tiles) {
-		return
-	}
-	c.lastStats = tiles
-	c.renderer.SetStats(tiles)
 }
 
 func (c *Controller) section(page, section int) *dashboard.Section {
@@ -542,21 +539,27 @@ func (c *Controller) tapped(page, section, card int) {
 		c.tapTile(page, section, card, found.Tile)
 		return
 	}
-	c.held(page, section, card)
+	if c.held(page, section, card) {
+		c.play(feedback.CueTap)
+	}
 }
 
-func (c *Controller) held(page, section, card int) {
+func (c *Controller) held(page, section, card int) bool {
 	found := c.cardAt(page, section, card)
 	if found == nil {
-		return
+		return false
 	}
 	switch found.Kind {
 	case dashboard.CardTile:
 		if found.Tile != nil {
 			name := c.shownName(page, section, card)
 			c.openEntity(found.Tile.EntityID, name)
+			return true
 		}
 	case dashboard.CardWeather:
+		if found.Weather == nil {
+			return false
+		}
 		c.OpenSheet = &openSheet{
 			target: sheetTarget{
 				kind:    targetWeather,
@@ -567,7 +570,9 @@ func (c *Controller) held(page, section, card int) {
 			hasHistory: true,
 		}
 		c.showSheet()
+		return true
 	}
+	return false
 }
 
 func statusText(state ha.ConnectionState) string {

@@ -6,9 +6,10 @@
 
 - Single-column portrait layout (`432x898` logical; scaled by `HAPANEL_SCALE_FACTOR` / `--scale` /
   `scale_factor`).
-- **Only `internal/ui` imports `"C"`:** All other 9 packages under `internal/` (`config`, `sys`,
-  `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `view`) are pure Go and test under
-  `CGO_ENABLED=0 go test` + `go test -race`.
+- **Only `internal/ui` and `internal/feedback` import `"C"`:** All other 9 packages under
+  `internal/` (`config`, `sys`, `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `view`) are
+  pure Go and test under `CGO_ENABLED=0 go test` + `go test -race`. `internal/feedback` wraps only
+  `<linux/input.h>` force-feedback ioctls and `alsa-lib` PCM playback behind testable Go interfaces.
 - **Unidirectional Cgo boundary:** Zero `//export` C→Go callbacks. C pushes user actions into a
   64-entry event ring buffer drained by Go *after* `lv_timer_handler()` returns. C never retains
   Go pointers past function return; persistent C data is freed in `LV_EVENT_DELETE`.

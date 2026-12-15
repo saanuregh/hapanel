@@ -17,9 +17,18 @@ url = "https://homeassistant.local:8123"
 # Battery power supply: "auto" (default), "off", or "/sys/class/power_supply/<name>".
 # battery = "auto"
 
+# Force-feedback haptic device: "auto" (default), "off", or "/dev/input/eventN".
+# haptics = "auto"
+
 # Uncomment to enable automatic screen brightness (sets day_percent on start,
 # dims to night_percent at night while idle, and fades back up on touch).
 # [backlight]
 # device = "auto"       # "auto", "off", or "/sys/class/backlight/<name>"
 # day_percent = 80      # 1..=100
 # night_percent = 15    # 0..=100, <= day_percent
+
+# Uncomment to enable synthesized UI audio cues (ALSA "default" works with PipeWire).
+# [audio]
+# device = "default"    # "default", "off", or an ALSA PCM name
+# volume = 40           # 0..=100
+# mute_at_night = true  # silence audio while HA sun/night is active

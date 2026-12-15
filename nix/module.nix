@@ -12,6 +12,7 @@ let
     url = cfg.url;
     stats = cfg.stats;
     battery = cfg.battery;
+    haptics = cfg.haptics;
   }
   // lib.optionalAttrs (cfg.dashboard != null) {
     dashboard = cfg.dashboard;
@@ -22,10 +23,24 @@ let
       day_percent = cfg.backlight.dayPercent;
       night_percent = cfg.backlight.nightPercent;
     };
+  }
+  // lib.optionalAttrs (cfg.audio.enable && cfg.audio.volume > 0) {
+    audio = {
+      device = cfg.audio.device;
+      volume = cfg.audio.volume;
+      mute_at_night = cfg.audio.muteAtNight;
+    };
   };
   configFile = tomlFormat.generate "hapanel.toml" configData;
   explicitBacklight = cfg.backlight.enable && cfg.backlight.device != "auto";
   autoBacklight = cfg.backlight.enable && cfg.backlight.device == "auto";
+  audioActive = cfg.audio.enable && cfg.audio.volume > 0;
+  useSystemPipeWire =
+    audioActive
+    && config.services.pipewire.enable
+    && config.services.pipewire.systemWide
+    && config.services.pipewire.alsa.enable;
+  useDirectAlsa = audioActive && !useSystemPipeWire;
   defaultPkg =
     if cfg.renderer == "egl" then
       self.packages.${pkgs.stdenv.hostPlatform.system}.hapanel-egl
@@ -122,6 +137,39 @@ in
       };
     };
 
+    haptics = lib.mkOption {
+      type = lib.types.str;
+      default = "auto";
+      example = "/dev/input/event4";
+      description = ''
+        Haptics evdev device path under `/dev/input/event*`, `"auto"` to detect a force-feedback
+        device, or `"off"` to disable haptic feedback.
+      '';
+    };
+
+    audio = {
+      enable = lib.mkEnableOption "synthesized UI audio feedback";
+
+      device = lib.mkOption {
+        type = lib.types.str;
+        default = "default";
+        example = "default";
+        description = "ALSA PCM device name for synthesized UI audio feedback.";
+      };
+
+      volume = lib.mkOption {
+        type = lib.types.ints.between 0 100;
+        default = 40;
+        description = "Audio feedback volume percentage (0..=100).";
+      };
+
+      muteAtNight = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Mute audio feedback at night while keeping haptics active.";
+      };
+    };
+
     disableGetty = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -143,6 +191,16 @@ in
         assertion = !explicitBacklight || lib.hasPrefix "/sys/class/backlight/" cfg.backlight.device;
         message = "services.hapanel.backlight.device must be \"auto\" or a /sys/class/backlight/<name> path.";
       }
+      {
+        assertion =
+          cfg.haptics == "auto" || cfg.haptics == "off" || lib.hasPrefix "/dev/input/event" cfg.haptics;
+        message = "services.hapanel.haptics must be \"auto\", \"off\", or a /dev/input/event* path.";
+      }
+      {
+        assertion =
+          !cfg.audio.enable || (lib.trim cfg.audio.device != "" && lib.trim cfg.audio.device != "off");
+        message = "services.hapanel.audio.device must not be empty or \"off\" when services.hapanel.audio.enable is true.";
+      }
     ];
 
     hardware.graphics.enable = lib.mkDefault (cfg.renderer == "egl");
@@ -154,7 +212,13 @@ in
     systemd.services.hapanel = {
       description = "hapanel native Home Assistant wall panel";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+      ]
+      ++ lib.optionals useSystemPipeWire [
+        "pipewire.service"
+        "wireplumber.service"
+      ];
       wants = [ "network-online.target" ];
       unitConfig = {
         ConditionPathExists = cfg.tokenFile;
@@ -165,6 +229,9 @@ in
         }
         // lib.optionalAttrs (cfg.renderer == "egl") {
           XDG_CACHE_HOME = "/var/cache/hapanel";
+        }
+        // lib.optionalAttrs useSystemPipeWire {
+          PIPEWIRE_RUNTIME_DIR = "/run/pipewire";
         };
       serviceConfig = {
         Type = "notify";
@@ -178,16 +245,22 @@ in
           "video"
           "render"
           "input"
-        ];
+        ]
+        ++ lib.optionals useSystemPipeWire [ "pipewire" ]
+        ++ lib.optionals useDirectAlsa [ "audio" ];
         PrivateDevices = true;
         BindPaths = [
           "/dev/dri"
           "/dev/input"
-        ];
-        DeviceAllow = lib.mkDefault [
-          "char-drm rw"
-          "char-input rw"
-        ];
+        ]
+        ++ lib.optionals useDirectAlsa [ "/dev/snd" ];
+        DeviceAllow = lib.mkDefault (
+          [
+            "char-drm rw"
+            "char-input rw"
+          ]
+          ++ lib.optionals useDirectAlsa [ "char-alsa rw" ]
+        );
         # libinput discovers touch devices through udev's netlink socket.
         RestrictAddressFamilies = [
           "AF_INET"

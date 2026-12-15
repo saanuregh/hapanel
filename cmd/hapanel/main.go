@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/saanuregh/hapanel/internal/config"
+	"github.com/saanuregh/hapanel/internal/feedback"
 	"github.com/saanuregh/hapanel/internal/ha"
 	"github.com/saanuregh/hapanel/internal/sys"
 	"github.com/saanuregh/hapanel/internal/ui"
@@ -98,6 +99,41 @@ func run(cfg config.Config, token string) error {
 		}
 	}
 
+	var haptics *feedback.Haptics
+	var hapticsPath string
+	switch cfg.Haptics.Kind {
+	case config.DeviceAuto:
+		found, err := feedback.DiscoverHaptics("/")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hapanel: %v\n", err)
+		} else {
+			hapticsPath = found
+		}
+	case config.DevicePath:
+		hapticsPath = cfg.Haptics.Path
+	}
+	if hapticsPath != "" {
+		opened, err := feedback.OpenHaptics(hapticsPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hapanel: could not open haptics at %s: %v\n", hapticsPath, err)
+		} else {
+			haptics = opened
+		}
+	}
+
+	var audio *feedback.Audio
+	muteAtNight := false
+	if cfg.Audio != nil {
+		audio = feedback.OpenAudio(cfg.Audio.Device, cfg.Audio.Volume)
+		muteAtNight = cfg.Audio.MuteAtNight
+	}
+
+	var fb *feedback.Coordinator
+	if haptics != nil || audio != nil {
+		fb = feedback.New(haptics, audio, muteAtNight)
+		defer fb.Close()
+	}
+
 	scale := float32(cfg.ScaleFactor)
 	if scale <= 0 {
 		scale = 1.0
@@ -121,6 +157,9 @@ func run(cfg config.Config, token string) error {
 	opts := []view.Option{
 		view.WithStats(cfg.Stats, "/", batteryDir),
 	}
+	if fb != nil {
+		opts = append(opts, view.WithFeedback(fb))
+	}
 	if interval, ok := sys.WatchdogInterval(); ok {
 		opts = append(opts, view.WithWatchdog(interval, func() {
 			sys.Notify("WATCHDOG=1")
@@ -132,7 +171,7 @@ func run(cfg config.Config, token string) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	var wg sync.WaitGroup
-	// Defers run LIFO: cancel context -> wait for ha.Run -> panel.Close() (deferred above).
+	// Defers run LIFO: cancel context -> wait for ha.Run -> panel.Close() -> fb.Close() / backlight.Close().
 	defer wg.Wait()
 	defer cancel()
 

@@ -33,6 +33,7 @@ computers.
   - Single self-contained binary (~12 MB stripped) with embedded Inter Variable + full Material Design
     Icons (7,430 `mdi:*` icons)
   - Optional automatic screen brightness dimming at night while idle
+  - Optional Linux `evdev` haptic (`FF_RUMBLE`) and synthesized ALSA/PipeWire speaker feedback, with automatic night muting
   - Built-in host stats page (CPU, memory, temperature, Wi-Fi, uptime, auto-detected battery, RSS),
     opt-out via `--no-stats`
   - Hardened `systemd` service (`DynamicUser`, `LoadCredential`, `WatchdogSec=60`, `MemoryMax=256M`),
@@ -73,11 +74,17 @@ url = "https://homeassistant.local:8123"
 # scale_factor = 2.5
 # stats = true
 # battery = "auto"
+# haptics = "auto"
 
 # [backlight]
 # device = "auto"
 # day_percent = 80
 # night_percent = 15
+
+# [audio]
+# device = "default"
+# volume = 40
+# mute_at_night = true
 ```
 
 Raw tokens are never accepted on the command line or in environment variables so they cannot leak
@@ -109,15 +116,21 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
       dayPercent = 80;
       nightPercent = 15;
     };
+    haptics = "auto";
+    audio = {
+      enable = true;
+      volume = 40;
+      muteAtNight = true;
+    };
   };
 }
 ```
 
 ## Installing on Debian / Raspberry Pi OS / other Linux
 
-1. Build the kiosk binary (requires `go`, `cmake`, `ninja`, `pkg-config`, `libfreetype6-dev`,
-   `libdrm-dev`, `libinput-dev`, `libudev-dev`; add `libgbm-dev libegl-dev libgles-dev` for
-   `MODE=kiosk-egl`):
+1. Build the kiosk binary (requires `go`, `cmake`, `ninja`, `pkg-config`, `libasound2-dev`,
+   `libfreetype6-dev`, `libdrm-dev`, `libinput-dev`, `libudev-dev`; add
+   `libgbm-dev libegl-dev libgles-dev` for `MODE=kiosk-egl`):
    ```sh
    make MODE=kiosk build
    sudo install -m 755 build/kiosk/hapanel /usr/local/bin/hapanel

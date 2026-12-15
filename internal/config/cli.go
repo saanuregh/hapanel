@@ -16,24 +16,29 @@ USAGE:
     hapanel [OPTIONS]
 
 OPTIONS:
-    -c, --config <PATH>            TOML config file (default: $XDG_CONFIG_HOME/hapanel/config.toml or /etc/hapanel/config.toml)
-        --url <URL>                Home Assistant URL (https://, http://, wss://, or ws://)
-        --token-file <PATH>        File containing a Home Assistant long-lived access token
-        --dashboard <PATH>         Home Assistant dashboard url_path (omit for default)
-        --no-stats                 Hide the host stats page
-        --battery <auto|off|PATH>  Power supply sysfs dir (default: auto)
-        --backlight <auto|off|PATH> Backlight sysfs dir (opt-in; default: off)
-        --day-brightness <1-100>   Daytime backlight percentage
-        --night-brightness <0-100> Nighttime backlight percentage (<= day)
-        --scale <FLOAT>            UI scale factor (default: auto)
-    -h, --help                     Print help and exit
-    -V, --version                  Print version and exit
+    -c, --config <PATH>               TOML config file (default: $XDG_CONFIG_HOME/hapanel/config.toml or /etc/hapanel/config.toml)
+        --url <URL>                   Home Assistant URL (https://, http://, wss://, or ws://)
+        --token-file <PATH>           File containing a Home Assistant long-lived access token
+        --dashboard <PATH>            Home Assistant dashboard url_path (omit for default)
+        --no-stats                    Hide the host stats page
+        --battery <auto|off|PATH>     Power supply sysfs dir (default: auto)
+        --backlight <auto|off|PATH>   Backlight sysfs dir (opt-in; default: off)
+        --day-brightness <1-100>      Daytime backlight percentage
+        --night-brightness <0-100>    Nighttime backlight percentage (<= day)
+        --haptics <auto|off|PATH>     Haptics evdev device (default: auto)
+        --audio <default|off|DEVICE>  ALSA PCM audio device (opt-in; default: off)
+        --audio-volume <0-100>        Audio feedback volume percentage (default: 40)
+        --audio-mute-at-night <BOOL>  Mute audio feedback at night (default: true)
+        --scale <FLOAT>               UI scale factor (default: auto)
+    -h, --help                        Print help and exit
+    -V, --version                     Print version and exit
 
 ENVIRONMENT:
     HAPANEL_CONFIG, HAPANEL_URL, HAPANEL_TOKEN_FILE, HAPANEL_DASHBOARD,
     HAPANEL_STATS, HAPANEL_BATTERY, HAPANEL_BACKLIGHT,
     HAPANEL_DAY_BRIGHTNESS, HAPANEL_NIGHT_BRIGHTNESS,
-    HAPANEL_SCALE_FACTOR,
+    HAPANEL_HAPTICS, HAPANEL_AUDIO, HAPANEL_AUDIO_VOLUME,
+    HAPANEL_AUDIO_MUTE_AT_NIGHT, HAPANEL_SCALE_FACTOR,
     CREDENTIALS_DIRECTORY (reads ha-token when no token file is set)
 `, Version)
 }
@@ -64,6 +69,14 @@ func parseDevice(raw, name string) (DeviceSelect, error) {
 	default:
 		return DeviceSelect{Kind: DevicePath, Path: trimmed}, nil
 	}
+}
+
+func parseAudioDevice(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("audio device setting cannot be empty")
+	}
+	return trimmed, nil
 }
 
 func parseBool(raw, name string) (bool, error) {
@@ -186,6 +199,38 @@ func parseArgs(args []string) (cliOverrides, error) {
 				return out, err
 			}
 			out.nightPercent = &v
+		case "--haptics":
+			v, err := takeVal(flag)
+			if err != nil {
+				return out, err
+			}
+			out.haptics = &v
+		case "--audio":
+			v, err := takeVal(flag)
+			if err != nil {
+				return out, err
+			}
+			out.audioDevice = &v
+		case "--audio-volume":
+			raw, err := takeVal(flag)
+			if err != nil {
+				return out, err
+			}
+			v, err := parsePercent(raw, flag)
+			if err != nil {
+				return out, err
+			}
+			out.audioVolume = &v
+		case "--audio-mute-at-night":
+			raw, err := takeVal(flag)
+			if err != nil {
+				return out, err
+			}
+			v, err := parseBool(raw, flag)
+			if err != nil {
+				return out, err
+			}
+			out.audioMuteAtNight = &v
 		case "--scale":
 			raw, err := takeVal(flag)
 			if err != nil {

@@ -9,6 +9,7 @@ homepage: https://github.com/saanuregh/hapanel
 description: Native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL)
 license: MIT
 depends:
+  - libasound2
   - libdrm2
   - libinput10
   - libfreetype6

@@ -130,7 +130,9 @@ func (c *Controller) showSky() {
 			}
 		}
 	}
-	sky := look.BackdropSky(condition, c.entityInfo("sun.sun"), c.localNow().Hour())
+	sun := c.entityInfo("sun.sun")
+	hour := c.localNow().Hour()
+	sky := look.BackdropSky(condition, sun, hour)
 	top, mid, glow := look.SkyColors(sky)
 	b := BackdropView{
 		Top:    top,
@@ -143,8 +145,7 @@ func (c *Controller) showSky() {
 		c.hasBackdrop = true
 		c.renderer.SetBackdrop(b)
 	}
-	c.night = b.Night
-	c.updateBrightness()
+	c.setNight(look.IsNight(sun, hour))
 }
 
 func (c *Controller) pageMoving(page int) bool {

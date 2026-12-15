@@ -17,21 +17,24 @@ const (
 	twilightMax = 10.0
 )
 
+// IsNight reports whether it is nighttime from sun.sun (elevation < twilightMin
+// or state == "below_horizon") or the local hour fallback (hour < 6 || hour >= 18).
+func IsNight(sun *EntityInfo, hour int) bool {
+	if elevation, hasElev := sun.Number("elevation"); hasElev {
+		return elevation < twilightMin
+	}
+	if sun != nil {
+		return sun.State == "below_horizon"
+	}
+	return hour < 6 || hour >= 18
+}
+
 // BackdropSky chooses the page backdrop from the weather condition, sun.sun,
 // and local hour (fallback when sun.sun is absent). Priority: Rain > Night > Cloudy > Twilight > Day.
 func BackdropSky(condition string, sun *EntityInfo, hour int) Sky {
 	elevation, hasElev := sun.Number("elevation")
 	rising, hasRising := sun.Bool("rising")
-
-	var night bool
-	switch {
-	case hasElev:
-		night = elevation < twilightMin
-	case sun != nil:
-		night = sun.State == "below_horizon"
-	default:
-		night = hour < 6 || hour >= 18
-	}
+	night := IsNight(sun, hour)
 
 	var weatherSky Sky
 	hasWeather := false

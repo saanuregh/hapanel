@@ -304,12 +304,295 @@ func TestBacklightDefaultsAndOffOverrideRules(t *testing.T) {
 
 func TestHelpAndVersionActions(t *testing.T) {
 	act, err := runLoad([]string{"--help"}, nil, nil)
-	if err != nil || act.Kind != ActionHelp || !strings.Contains(act.Text, "--scale") || !strings.Contains(act.Text, "HAPANEL_SCALE_FACTOR") {
-		t.Errorf("help action = %+v, err = %v", act, err)
+	if err != nil || act.Kind != ActionHelp {
+		t.Fatalf("help action = %+v, err = %v", act, err)
+	}
+	for _, want := range []string{
+		"--scale",
+		"HAPANEL_SCALE_FACTOR",
+		"--haptics",
+		"--audio",
+		"--audio-volume",
+		"--audio-mute-at-night",
+		"HAPANEL_HAPTICS",
+		"HAPANEL_AUDIO",
+		"HAPANEL_AUDIO_VOLUME",
+		"HAPANEL_AUDIO_MUTE_AT_NIGHT",
+	} {
+		if !strings.Contains(act.Text, want) {
+			t.Errorf("help text missing %q", want)
+		}
 	}
 	act, err = runLoad([]string{"-V"}, nil, nil)
 	if err != nil || act.Kind != ActionVersion || !strings.HasPrefix(act.Text, "hapanel ") {
 		t.Errorf("version action = %+v, err = %v", act, err)
+	}
+}
+
+func TestLoadHapticsAndAudioConfig(t *testing.T) {
+	baseArgs := []string{"--url", "https://ha.local", "--token-file", "/t"}
+
+	// Defaults: haptics is auto, audio is opt-in (nil).
+	act, err := runLoad(baseArgs, nil, nil)
+	if err != nil {
+		t.Fatalf("defaults unexpected error: %v", err)
+	}
+	if act.Config.Haptics != (DeviceSelect{Kind: DeviceAuto}) {
+		t.Errorf("default Haptics = %+v, want DeviceAuto", act.Config.Haptics)
+	}
+	if act.Config.Audio != nil {
+		t.Errorf("default Audio = %+v, want nil", act.Config.Audio)
+	}
+	if DefaultAudioVolume != 40 || DefaultAudioDevice != "default" {
+		t.Errorf("constants = (%d, %q), want (40, %q)", DefaultAudioVolume, DefaultAudioDevice, "default")
+	}
+
+	// Haptics precedence: CLI > Env > TOML > Default.
+	tomlHaptics := "url = \"https://ha.local\"\nhaptics = \"/dev/input/event4\"\n"
+	act, err = runLoad([]string{"--token-file", "/t"}, nil, map[string]string{"/etc/hapanel/config.toml": tomlHaptics})
+	if err != nil {
+		t.Fatalf("TOML haptics unexpected error: %v", err)
+	}
+	if act.Config.Haptics != (DeviceSelect{Kind: DevicePath, Path: "/dev/input/event4"}) {
+		t.Errorf("TOML Haptics = %+v, want /dev/input/event4", act.Config.Haptics)
+	}
+
+	act, err = runLoad(
+		[]string{"--token-file", "/t"},
+		map[string]string{"HAPANEL_HAPTICS": "off"},
+		map[string]string{"/etc/hapanel/config.toml": tomlHaptics},
+	)
+	if err != nil {
+		t.Fatalf("env haptics unexpected error: %v", err)
+	}
+	if act.Config.Haptics != (DeviceSelect{Kind: DeviceOff}) {
+		t.Errorf("env Haptics = %+v, want DeviceOff", act.Config.Haptics)
+	}
+
+	act, err = runLoad(
+		[]string{"--token-file", "/t", "--haptics", "/dev/input/event9"},
+		map[string]string{"HAPANEL_HAPTICS": "off"},
+		map[string]string{"/etc/hapanel/config.toml": tomlHaptics},
+	)
+	if err != nil {
+		t.Fatalf("CLI haptics unexpected error: %v", err)
+	}
+	if act.Config.Haptics != (DeviceSelect{Kind: DevicePath, Path: "/dev/input/event9"}) {
+		t.Errorf("CLI Haptics = %+v, want /dev/input/event9", act.Config.Haptics)
+	}
+
+	// Empty [audio] table enables audio with defaults.
+	act, err = runLoad(
+		[]string{"--token-file", "/t"},
+		nil,
+		map[string]string{"/etc/hapanel/config.toml": "url = \"https://ha.local\"\n[audio]\n"},
+	)
+	if err != nil {
+		t.Fatalf("empty [audio] unexpected error: %v", err)
+	}
+	wantDefaultAudio := AudioConfig{Device: "default", Volume: 40, MuteAtNight: true}
+	if act.Config.Audio == nil || *act.Config.Audio != wantDefaultAudio {
+		t.Errorf("empty [audio] = %+v, want %+v", act.Config.Audio, wantDefaultAudio)
+	}
+
+	// Opt-in via individual CLI/env settings uses defaults for unspecified fields.
+	act, err = runLoad(append(baseArgs, "--audio", "plughw:0,0"), nil, nil)
+	if err != nil {
+		t.Fatalf("--audio unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "plughw:0,0", Volume: 40, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("--audio = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	act, err = runLoad(append(baseArgs, "--audio-volume", "0"), nil, nil)
+	if err != nil {
+		t.Fatalf("--audio-volume 0 unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "default", Volume: 0, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("--audio-volume 0 = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	act, err = runLoad(append(baseArgs, "--audio-mute-at-night", "false"), nil, nil)
+	if err != nil {
+		t.Fatalf("--audio-mute-at-night unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "default", Volume: 40, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("--audio-mute-at-night = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	act, err = runLoad(baseArgs, map[string]string{"HAPANEL_AUDIO_VOLUME": "75"}, nil)
+	if err != nil {
+		t.Fatalf("HAPANEL_AUDIO_VOLUME unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "default", Volume: 75, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("HAPANEL_AUDIO_VOLUME = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	act, err = runLoad(baseArgs, map[string]string{"HAPANEL_AUDIO_MUTE_AT_NIGHT": "off"}, nil)
+	if err != nil {
+		t.Fatalf("HAPANEL_AUDIO_MUTE_AT_NIGHT unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "default", Volume: 40, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("HAPANEL_AUDIO_MUTE_AT_NIGHT = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	// Audio precedence: CLI > Env > TOML.
+	tomlAudio := `
+url = "https://ha.local"
+[audio]
+device = "toml-dev"
+volume = 25
+mute_at_night = false
+`
+	act, err = runLoad([]string{"--token-file", "/t"}, nil, map[string]string{"/etc/hapanel/config.toml": tomlAudio})
+	if err != nil {
+		t.Fatalf("TOML audio unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "toml-dev", Volume: 25, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("TOML audio = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	act, err = runLoad(
+		[]string{"--token-file", "/t"},
+		map[string]string{
+			"HAPANEL_AUDIO":               "env-dev",
+			"HAPANEL_AUDIO_VOLUME":        "55",
+			"HAPANEL_AUDIO_MUTE_AT_NIGHT": "true",
+		},
+		map[string]string{"/etc/hapanel/config.toml": tomlAudio},
+	)
+	if err != nil {
+		t.Fatalf("env audio unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "env-dev", Volume: 55, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("env audio = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	act, err = runLoad(
+		[]string{"--token-file", "/t", "--audio=cli-dev", "--audio-volume", "85", "--audio-mute-at-night=no"},
+		map[string]string{
+			"HAPANEL_AUDIO":               "env-dev",
+			"HAPANEL_AUDIO_VOLUME":        "55",
+			"HAPANEL_AUDIO_MUTE_AT_NIGHT": "true",
+		},
+		map[string]string{"/etc/hapanel/config.toml": tomlAudio},
+	)
+	if err != nil {
+		t.Fatalf("CLI audio unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "cli-dev", Volume: 85, MuteAtNight: false}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("CLI audio = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	// Device "off" disables audio; CLI/env volume or mute flags emit a warning.
+	tomlAudioOff := "url = \"https://ha.local\"\n[audio]\ndevice = \"off\"\nvolume = 50\n"
+	act, err = runLoad([]string{"--token-file", "/t"}, nil, map[string]string{"/etc/hapanel/config.toml": tomlAudioOff})
+	if err != nil {
+		t.Fatalf("TOML audio off unexpected error: %v", err)
+	}
+	if act.Config.Audio != nil {
+		t.Errorf("TOML audio off = %+v, want nil", act.Config.Audio)
+	}
+	if len(act.Config.Warnings) != 0 {
+		t.Errorf("TOML audio off warnings = %v, want none", act.Config.Warnings)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  map[string]string
+	}{
+		{"cli volume", []string{"--token-file", "/t", "--audio-volume", "60"}, nil},
+		{"cli mute", []string{"--token-file", "/t", "--audio-mute-at-night", "false"}, nil},
+		{"env volume", []string{"--token-file", "/t"}, map[string]string{"HAPANEL_AUDIO_VOLUME": "60"}},
+		{"env mute", []string{"--token-file", "/t"}, map[string]string{"HAPANEL_AUDIO_MUTE_AT_NIGHT": "false"}},
+	} {
+		act, err := runLoad(tc.args, tc.env, map[string]string{"/etc/hapanel/config.toml": tomlAudioOff})
+		if err != nil {
+			t.Fatalf("%s unexpected error: %v", tc.name, err)
+		}
+		if act.Config.Audio != nil {
+			t.Errorf("%s Audio = %+v, want nil", tc.name, act.Config.Audio)
+		}
+		if len(act.Config.Warnings) != 1 {
+			t.Errorf("%s Warnings = %v, want 1 warning", tc.name, act.Config.Warnings)
+		}
+	}
+
+	// CLI --audio off overrides enabled TOML [audio] without warning when no volume/mute set.
+	act, err = runLoad(
+		[]string{"--token-file", "/t", "--audio", "off"},
+		nil,
+		map[string]string{"/etc/hapanel/config.toml": tomlAudio},
+	)
+	if err != nil {
+		t.Fatalf("CLI audio off unexpected error: %v", err)
+	}
+	if act.Config.Audio != nil {
+		t.Errorf("CLI audio off = %+v, want nil", act.Config.Audio)
+	}
+	if len(act.Config.Warnings) != 0 {
+		t.Errorf("CLI audio off warnings = %v, want none", act.Config.Warnings)
+	}
+
+	// CLI --audio default overrides TOML device = "off".
+	act, err = runLoad(
+		[]string{"--token-file", "/t", "--audio", "default"},
+		nil,
+		map[string]string{"/etc/hapanel/config.toml": tomlAudioOff},
+	)
+	if err != nil {
+		t.Fatalf("CLI audio default override unexpected error: %v", err)
+	}
+	if want := (AudioConfig{Device: "default", Volume: 50, MuteAtNight: true}); act.Config.Audio == nil || *act.Config.Audio != want {
+		t.Errorf("CLI audio default override = %+v, want %+v", act.Config.Audio, want)
+	}
+
+	// Validation failures: empty devices, out-of-range volume, bad bool, unknown TOML key, missing flag values.
+	badArgs := [][]string{
+		append(append([]string{}, baseArgs...), "--haptics", ""),
+		append(append([]string{}, baseArgs...), "--haptics", "   "),
+		append(append([]string{}, baseArgs...), "--haptics"),
+		append(append([]string{}, baseArgs...), "--audio", ""),
+		append(append([]string{}, baseArgs...), "--audio", "   "),
+		append(append([]string{}, baseArgs...), "--audio"),
+		append(append([]string{}, baseArgs...), "--audio-volume", "-1"),
+		append(append([]string{}, baseArgs...), "--audio-volume", "101"),
+		append(append([]string{}, baseArgs...), "--audio-volume", "abc"),
+		append(append([]string{}, baseArgs...), "--audio-volume"),
+		append(append([]string{}, baseArgs...), "--audio-mute-at-night", "maybe"),
+		append(append([]string{}, baseArgs...), "--audio-mute-at-night"),
+	}
+	for _, args := range badArgs {
+		if _, err := runLoad(args, nil, nil); err == nil {
+			t.Errorf("expected error for args %v", args)
+		}
+	}
+
+	badEnvs := []map[string]string{
+		{"HAPANEL_AUDIO_VOLUME": "-1"},
+		{"HAPANEL_AUDIO_VOLUME": "101"},
+		{"HAPANEL_AUDIO_VOLUME": "loud"},
+		{"HAPANEL_AUDIO_MUTE_AT_NIGHT": "maybe"},
+	}
+	for _, env := range badEnvs {
+		if _, err := runLoad(baseArgs, env, nil); err == nil {
+			t.Errorf("expected error for env %v", env)
+		}
+	}
+
+	badTOMLs := []string{
+		"url = \"https://ha.local\"\nhaptics = \"\"\n",
+		"url = \"https://ha.local\"\n[audio]\ndevice = \"\"\n",
+		"url = \"https://ha.local\"\n[audio]\ndevice = \"  \"\n",
+		"url = \"https://ha.local\"\n[audio]\nvolume = -1\n",
+		"url = \"https://ha.local\"\n[audio]\nvolume = 101\n",
+		"url = \"https://ha.local\"\n[audio]\nextra = 1\n",
+	}
+	for _, tomlText := range badTOMLs {
+		if _, err := runLoad([]string{"--token-file", "/t"}, nil, map[string]string{"/etc/hapanel/config.toml": tomlText}); err == nil {
+			t.Errorf("expected error for TOML %q", tomlText)
+		}
 	}
 }
 

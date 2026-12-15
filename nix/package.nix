@@ -3,6 +3,7 @@
   buildGoModule,
   pkg-config,
   addDriverRunpath,
+  alsa-lib,
   libGL,
   libgbm,
   lvgl,
@@ -37,7 +38,10 @@ buildGoModule {
   vendorHash = "sha256-yNrBPC0ARQft2h6kcJFWtJKSwjea7sUHBLc+g6BKOHk=";
 
   nativeBuildInputs = [ pkg-config ] ++ lib.optionals isEGL [ addDriverRunpath ];
-  buildInputs = [ lvgl ];
+  buildInputs = [
+    alsa-lib
+    lvgl
+  ];
 
   ldflags = [
     "-s"

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/saanuregh/hapanel/internal/dashboard"
+	"github.com/saanuregh/hapanel/internal/feedback"
 	"github.com/saanuregh/hapanel/internal/ha"
 )
 
@@ -201,6 +202,7 @@ func (c *Controller) dispatchAction(
 		c.failAction(id, "Failed", now)
 		return
 	}
+	c.play(feedback.CueTap)
 	if cleared {
 		c.refreshActionKey(key)
 	}
@@ -211,7 +213,9 @@ func (c *Controller) tapTile(page, section, card int, tile *dashboard.Tile) {
 	case dashboard.TapActionNone:
 		return
 	case dashboard.TapActionMoreInfo:
-		c.held(page, section, card)
+		if c.held(page, section, card) {
+			c.play(feedback.CueTap)
+		}
 		return
 	case dashboard.TapActionToggle, dashboard.TapActionCall:
 		expectState := tile.Action.Kind == dashboard.TapActionToggle
@@ -253,6 +257,7 @@ func (c *Controller) failTrackedAndFlush(act *trackedAction, reason string, now 
 	c.failTrackedAction(act, reason, now, &ref)
 	c.syncActionDeadline()
 	ref.flush(c)
+	c.play(feedback.CueError)
 }
 
 func (c *Controller) failAction(id uint64, reason string, now time.Time) {
@@ -279,6 +284,7 @@ func (c *Controller) completeActionResult(u ha.Update, now time.Time) {
 		c.syncActionDeadline()
 		if wasBusy {
 			c.refreshActionKey(key)
+			c.play(feedback.CueConfirm)
 		}
 		return
 	}
@@ -298,17 +304,21 @@ func (c *Controller) completeActionResult(u ha.Update, now time.Time) {
 	c.syncActionDeadline()
 }
 
-func (c *Controller) noteEntityUpdated(entityID string) {
+func (c *Controller) noteEntityUpdated(entityID string) bool {
 	if len(c.actions) == 0 {
-		return
+		return false
 	}
 	changed := false
+	confirmedBusy := false
 	for key, act := range c.actions {
 		if act.phase == phaseError || !act.expectStateChange || key.scope == scopeTodoItem || act.entityID != entityID {
 			continue
 		}
 		act.stateSeen = true
 		if act.ackReceived {
+			if act.phase == phaseBusy {
+				confirmedBusy = true
+			}
 			delete(c.actions, key)
 			changed = true
 		}
@@ -316,6 +326,7 @@ func (c *Controller) noteEntityUpdated(entityID string) {
 	if changed {
 		c.syncActionDeadline()
 	}
+	return confirmedBusy
 }
 
 func (c *Controller) noteTodoUpdated(entityID string, openUIDs map[string]struct{}) {
@@ -323,6 +334,7 @@ func (c *Controller) noteTodoUpdated(entityID string, openUIDs map[string]struct
 		return
 	}
 	changed := false
+	confirmedBusy := false
 	for key, act := range c.actions {
 		if act.phase == phaseError || key.scope != scopeTodoItem || act.entityID != entityID {
 			continue
@@ -330,6 +342,9 @@ func (c *Controller) noteTodoUpdated(entityID string, openUIDs map[string]struct
 		if _, stillOpen := openUIDs[key.sub]; !stillOpen {
 			act.stateSeen = true
 			if act.ackReceived {
+				if act.phase == phaseBusy {
+					confirmedBusy = true
+				}
 				delete(c.actions, key)
 				changed = true
 			}
@@ -337,6 +352,9 @@ func (c *Controller) noteTodoUpdated(entityID string, openUIDs map[string]struct
 	}
 	if changed {
 		c.syncActionDeadline()
+	}
+	if confirmedBusy {
+		c.play(feedback.CueConfirm)
 	}
 }
 
@@ -358,6 +376,7 @@ func (c *Controller) failAllActiveActions(reason string, now time.Time) {
 	}
 	c.syncActionDeadline()
 	ref.flush(c)
+	c.play(feedback.CueError)
 }
 
 func (c *Controller) clearLayoutActions() {
@@ -382,6 +401,8 @@ func (c *Controller) tickActions(now time.Time) {
 		return
 	}
 	var ref actionRefresh
+	confirmedBusy := false
+	timedOut := false
 	for key, act := range c.actions {
 		switch act.phase {
 		case phaseError:
@@ -396,9 +417,11 @@ func (c *Controller) tickActions(now time.Time) {
 				delete(c.actions, key)
 				if wasBusy {
 					ref.add(c, key)
+					confirmedBusy = true
 				}
 			case !act.ackReceived && !now.Before(act.timeoutAt):
 				c.failTrackedAction(act, "Timed out", now, &ref)
+				timedOut = true
 			case act.phase == phaseQueued && !now.Before(act.busyAt):
 				act.phase = phaseBusy
 				ref.add(c, key)
@@ -407,6 +430,12 @@ func (c *Controller) tickActions(now time.Time) {
 	}
 	c.syncActionDeadline()
 	ref.flush(c)
+	if confirmedBusy {
+		c.play(feedback.CueConfirm)
+	}
+	if timedOut {
+		c.play(feedback.CueError)
+	}
 }
 
 func (c *Controller) syncActionDeadline() {

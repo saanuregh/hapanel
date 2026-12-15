@@ -10,6 +10,7 @@ import (
 
 	"github.com/saanuregh/hapanel/internal/art"
 	"github.com/saanuregh/hapanel/internal/dashboard"
+	"github.com/saanuregh/hapanel/internal/feedback"
 	"github.com/saanuregh/hapanel/internal/ha"
 	"github.com/saanuregh/hapanel/internal/look"
 )
@@ -327,6 +328,7 @@ func (c *Controller) cardAction(page, section, card int, name, value string) {
 		}
 		c.askCalendarWindow()
 		c.refreshEntities(cal.EntityIDs)
+		c.play(feedback.CueTick)
 	case found.Kind == dashboard.CardCalendar && found.Calendar != nil && name == "day":
 		cal := found.Calendar
 		shown := c.calendarShownFor(cal)
@@ -341,6 +343,7 @@ func (c *Controller) cardAction(page, section, card int, name, value string) {
 			selected:  selected,
 		}
 		c.refreshEntities(cal.EntityIDs)
+		c.play(feedback.CueTick)
 	case found.Kind == dashboard.CardTodo && found.Todo != nil && name == "done":
 		todo := found.Todo
 		key := todoTickKey{entityID: todo.EntityID, uid: value}
@@ -364,6 +367,7 @@ func (c *Controller) cardAction(page, section, card int, name, value string) {
 			c.failAction(id, "Failed", now)
 			return
 		}
+		c.play(feedback.CueTap)
 		c.refreshEntities([]string{todo.EntityID})
 	}
 }

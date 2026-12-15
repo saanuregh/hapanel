@@ -21,9 +21,11 @@ var Version = "0.1.0"
 const (
 	DefaultDayPercent   uint8 = 100
 	DefaultNightPercent uint8 = 20
+	DefaultAudioVolume  uint8 = 40
+	DefaultAudioDevice        = "default"
 )
 
-// DeviceKind selects how a sysfs device (battery or backlight) is resolved.
+// DeviceKind selects how a hardware device (battery, backlight, or haptics) is resolved.
 type DeviceKind int
 
 const (
@@ -32,7 +34,7 @@ const (
 	DevicePath
 )
 
-// DeviceSelect represents an auto, off, or explicit sysfs path selection.
+// DeviceSelect represents an auto, off, or explicit device path selection.
 type DeviceSelect struct {
 	Kind DeviceKind
 	Path string
@@ -45,6 +47,13 @@ type BacklightConfig struct {
 	NightPercent uint8
 }
 
+// AudioConfig holds resolved audio output device, volume, and night-mute settings.
+type AudioConfig struct {
+	Device      string
+	Volume      uint8
+	MuteAtNight bool
+}
+
 // Config is the validated runtime configuration for hapanel.
 type Config struct {
 	WSURL       string
@@ -53,6 +62,8 @@ type Config struct {
 	Stats       bool
 	Battery     DeviceSelect
 	Backlight   *BacklightConfig
+	Haptics     DeviceSelect
+	Audio       *AudioConfig
 	ScaleFactor float64
 	Warnings    []string
 }
@@ -80,6 +91,8 @@ type fileConfig struct {
 	Stats       *bool          `toml:"stats"`
 	Battery     *string        `toml:"battery"`
 	Backlight   *fileBacklight `toml:"backlight"`
+	Haptics     *string        `toml:"haptics"`
+	Audio       *fileAudio     `toml:"audio"`
 	ScaleFactor *float64       `toml:"scale_factor"`
 }
 
@@ -89,19 +102,29 @@ type fileBacklight struct {
 	NightPercent *int    `toml:"night_percent"`
 }
 
+type fileAudio struct {
+	Device      *string `toml:"device"`
+	Volume      *int    `toml:"volume"`
+	MuteAtNight *bool   `toml:"mute_at_night"`
+}
+
 type cliOverrides struct {
-	configPath      *string
-	url             *string
-	tokenFile       *string
-	dashboard       *string
-	noStats         bool
-	battery         *string
-	backlightDevice *string
-	dayPercent      *int
-	nightPercent    *int
-	scaleFactor     *float64
-	help            bool
-	version         bool
+	configPath       *string
+	url              *string
+	tokenFile        *string
+	dashboard        *string
+	noStats          bool
+	battery          *string
+	backlightDevice  *string
+	dayPercent       *int
+	nightPercent     *int
+	haptics          *string
+	audioDevice      *string
+	audioVolume      *int
+	audioMuteAtNight *bool
+	scaleFactor      *float64
+	help             bool
+	version          bool
 }
 
 // ParseHAURL normalizes a Home Assistant HTTP(S) or WS(S) URL to a validated WebSocket endpoint URL.
@@ -294,13 +317,9 @@ func Load(
 		}
 	}
 
-	var envStats *bool
-	if raw := nonEmptyEnv(getenv, "HAPANEL_STATS"); raw != "" {
-		v, err := parseBool(raw, "HAPANEL_STATS")
-		if err != nil {
-			return CLIAction{}, err
-		}
-		envStats = &v
+	envStats, err := parseEnv(getenv, "HAPANEL_STATS", parseBool)
+	if err != nil {
+		return CLIAction{}, err
 	}
 	stats := true
 	switch {
@@ -320,13 +339,17 @@ func Load(
 		}
 	}
 
-	var envScale *float64
-	if raw := nonEmptyEnv(getenv, "HAPANEL_SCALE_FACTOR"); raw != "" {
-		v, err := parseScale(raw, "HAPANEL_SCALE_FACTOR")
+	haptics := DeviceSelect{Kind: DeviceAuto}
+	if raw := firstNonNil(cli.haptics, nonEmptyEnvPtr(getenv, "HAPANEL_HAPTICS"), fileCfg.Haptics); raw != nil {
+		haptics, err = parseDevice(*raw, "haptics")
 		if err != nil {
 			return CLIAction{}, err
 		}
-		envScale = &v
+	}
+
+	envScale, err := parseEnv(getenv, "HAPANEL_SCALE_FACTOR", parseScale)
+	if err != nil {
+		return CLIAction{}, err
 	}
 	var scaleFactor float64
 	switch {
@@ -342,21 +365,13 @@ func Load(
 		scaleFactor = v
 	}
 
-	var envDay *int
-	if raw := nonEmptyEnv(getenv, "HAPANEL_DAY_BRIGHTNESS"); raw != "" {
-		v, err := parsePercent(raw, "HAPANEL_DAY_BRIGHTNESS")
-		if err != nil {
-			return CLIAction{}, err
-		}
-		envDay = &v
+	envDay, err := parseEnv(getenv, "HAPANEL_DAY_BRIGHTNESS", parsePercent)
+	if err != nil {
+		return CLIAction{}, err
 	}
-	var envNight *int
-	if raw := nonEmptyEnv(getenv, "HAPANEL_NIGHT_BRIGHTNESS"); raw != "" {
-		v, err := parsePercent(raw, "HAPANEL_NIGHT_BRIGHTNESS")
-		if err != nil {
-			return CLIAction{}, err
-		}
-		envNight = &v
+	envNight, err := parseEnv(getenv, "HAPANEL_NIGHT_BRIGHTNESS", parsePercent)
+	if err != nil {
+		return CLIAction{}, err
 	}
 	envBacklight := nonEmptyEnvPtr(getenv, "HAPANEL_BACKLIGHT")
 
@@ -385,18 +400,62 @@ func Load(
 		if cliBrightnessSet {
 			warnings = append(warnings, "ignoring brightness flags because backlight is off; pass --backlight auto to enable")
 		}
-	case deviceOpt != nil:
-		bl, err := resolveBacklight(*deviceOpt, dayOpt, nightOpt)
+	case deviceOpt != nil, hasTable, dayOpt != nil, nightOpt != nil:
+		dev := DeviceSelect{Kind: DeviceAuto}
+		if deviceOpt != nil {
+			dev = *deviceOpt
+		}
+		bl, err := resolveBacklight(dev, dayOpt, nightOpt)
 		if err != nil {
 			return CLIAction{}, err
 		}
 		backlight = &bl
-	case hasTable || dayOpt != nil || nightOpt != nil:
-		bl, err := resolveBacklight(DeviceSelect{Kind: DeviceAuto}, dayOpt, nightOpt)
+	}
+
+	envAudioVolume, err := parseEnv(getenv, "HAPANEL_AUDIO_VOLUME", parsePercent)
+	if err != nil {
+		return CLIAction{}, err
+	}
+	envAudioMute, err := parseEnv(getenv, "HAPANEL_AUDIO_MUTE_AT_NIGHT", parseBool)
+	if err != nil {
+		return CLIAction{}, err
+	}
+	envAudioDevice := nonEmptyEnvPtr(getenv, "HAPANEL_AUDIO")
+
+	hasAudioTable := fileCfg.Audio != nil
+	var fileAud fileAudio
+	if fileCfg.Audio != nil {
+		fileAud = *fileCfg.Audio
+	}
+	audioDeviceRaw := firstNonNil(cli.audioDevice, envAudioDevice, fileAud.Device)
+	var audioDeviceOpt *string
+	if audioDeviceRaw != nil {
+		d, err := parseAudioDevice(*audioDeviceRaw)
 		if err != nil {
 			return CLIAction{}, err
 		}
-		backlight = &bl
+		audioDeviceOpt = &d
+	}
+	audioOverrideSet := cli.audioVolume != nil || cli.audioMuteAtNight != nil || envAudioVolume != nil || envAudioMute != nil
+	audioVolumeOpt := firstNonNil(cli.audioVolume, envAudioVolume, fileAud.Volume)
+	audioMuteOpt := firstNonNil(cli.audioMuteAtNight, envAudioMute, fileAud.MuteAtNight)
+
+	var audio *AudioConfig
+	switch {
+	case audioDeviceOpt != nil && *audioDeviceOpt == "off":
+		if audioOverrideSet {
+			warnings = append(warnings, "ignoring audio volume/mute settings because audio is off; pass --audio default to enable")
+		}
+	case audioDeviceOpt != nil, hasAudioTable, audioVolumeOpt != nil, audioMuteOpt != nil:
+		dev := DefaultAudioDevice
+		if audioDeviceOpt != nil {
+			dev = *audioDeviceOpt
+		}
+		aud, err := resolveAudio(dev, audioVolumeOpt, audioMuteOpt)
+		if err != nil {
+			return CLIAction{}, err
+		}
+		audio = &aud
 	}
 
 	return CLIAction{
@@ -408,9 +467,30 @@ func Load(
 			Stats:       stats,
 			Battery:     battery,
 			Backlight:   backlight,
+			Haptics:     haptics,
+			Audio:       audio,
 			ScaleFactor: scaleFactor,
 			Warnings:    warnings,
 		},
+	}, nil
+}
+
+func resolveAudio(device string, volume *int, muteAtNight *bool) (AudioConfig, error) {
+	vol := int(DefaultAudioVolume)
+	if volume != nil {
+		vol = *volume
+	}
+	if vol < 0 || vol > 100 {
+		return AudioConfig{}, fmt.Errorf("audio volume must be between 0 and 100 (got %d)", vol)
+	}
+	mute := true
+	if muteAtNight != nil {
+		mute = *muteAtNight
+	}
+	return AudioConfig{
+		Device:      device,
+		Volume:      uint8(vol),
+		MuteAtNight: mute,
 	}, nil
 }
 
@@ -476,4 +556,16 @@ func nonEmptyEnvPtr(getenv func(string) (string, bool), key string) *string {
 		return nil
 	}
 	return &v
+}
+
+func parseEnv[T any](getenv func(string) (string, bool), key string, parse func(string, string) (T, error)) (*T, error) {
+	raw := nonEmptyEnv(getenv, key)
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := parse(raw, key)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
 }

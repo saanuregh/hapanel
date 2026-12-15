@@ -48,5 +48,12 @@ MemoryMax=256M
 # ProtectKernelTunables=false
 # ReadWritePaths=/sys/devices
 
+# If you enable [audio] in /etc/hapanel/config.toml:
+#   System-wide PipeWire (recommended): add `pipewire` to SupplementaryGroups and uncomment:
+# Environment=PIPEWIRE_RUNTIME_DIR=/run/pipewire
+#   Direct ALSA (without PipeWire): add `audio` to SupplementaryGroups, add `/dev/snd` to
+#   BindPaths, and uncomment:
+# DeviceAllow=char-alsa rw
+
 [Install]
 WantedBy=multi-user.target
