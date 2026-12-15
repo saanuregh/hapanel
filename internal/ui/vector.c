@@ -12,31 +12,45 @@ static void free_ctx_on_delete(lv_event_t *e) {
     free(lv_event_get_user_data(e));
 }
 
-/* ---------- 1. Page Sky Backdrop ---------- */
+/* ---------- 1. Page Sky Backdrop (cached offscreen canvas) ---------- */
 
 typedef struct {
     ui_rgb_t top;
     ui_rgb_t middle;
     ui_rgb_t glow;
+    lv_obj_t *scr;
+    lv_obj_t *canvas;
+    lv_draw_buf_t *buf;
 } backdrop_ctx_t;
 
-static void draw_backdrop_cb(lv_event_t *e) {
+static void backdrop_delete_cb(lv_event_t *e) {
     backdrop_ctx_t *ctx = (backdrop_ctx_t *)lv_event_get_user_data(e);
     if (!ctx) {
         return;
     }
-    lv_obj_t *obj = lv_event_get_target_obj(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t a;
-    lv_obj_get_coords(obj, &a);
-    float x1 = (float)a.x1;
-    float y1 = (float)a.y1;
-    float w = (float)(a.x2 - a.x1 + 1);
-    float h = (float)(a.y2 - a.y1 + 1);
+    if (ctx->scr) {
+        lv_obj_set_user_data(ctx->scr, NULL);
+    }
+    if (ctx->buf) {
+        lv_draw_buf_destroy(ctx->buf);
+        ctx->buf = NULL;
+    }
+    free(ctx);
+}
 
-    lv_draw_vector_dsc_t *dsc = lv_draw_vector_dsc_create(layer);
+static void render_backdrop_canvas(backdrop_ctx_t *ctx) {
+    if (!ctx || !ctx->canvas || !ctx->buf) {
+        return;
+    }
+    float w = (float)ctx->buf->header.w;
+    float h = (float)ctx->buf->header.h;
+
+    lv_layer_t layer;
+    lv_canvas_init_layer(ctx->canvas, &layer);
+
+    lv_draw_vector_dsc_t *dsc = lv_draw_vector_dsc_create(&layer);
     lv_vector_path_t *bg = lv_vector_path_create(LV_VECTOR_PATH_QUALITY_MEDIUM);
-    lv_vector_path_append_rectangle(bg, x1, y1, w, h, 0, 0);
+    lv_vector_path_append_rectangle(bg, 0.0f, 0.0f, w, h, 0, 0);
 
     lv_grad_stop_t stops[3] = {
         { .color = ui_color(ctx->top),          .opa = LV_OPA_COVER, .frac = 0 },
@@ -44,14 +58,14 @@ static void draw_backdrop_cb(lv_event_t *e) {
         { .color = ui_color(UI_COL_BACKGROUND), .opa = LV_OPA_COVER, .frac = 184 },
     };
     lv_draw_vector_dsc_set_fill_opa(dsc, LV_OPA_COVER);
-    lv_draw_vector_dsc_set_fill_linear_gradient(dsc, x1, y1, x1, y1 + h);
+    lv_draw_vector_dsc_set_fill_linear_gradient(dsc, 0.0f, 0.0f, 0.0f, h);
     lv_draw_vector_dsc_set_fill_gradient_color_stops(dsc, stops, 3);
     lv_draw_vector_dsc_set_stroke_opa(dsc, LV_OPA_TRANSP);
     lv_draw_vector_dsc_add_path(dsc, bg);
 
     lv_vector_path_t *glow = lv_vector_path_create(LV_VECTOR_PATH_QUALITY_MEDIUM);
-    float cx = x1 + w * 0.85f;
-    float cy = y1;
+    float cx = w * 0.85f;
+    float cy = 0.0f;
     float rad = w * 0.55f;
     lv_fpoint_t c = { cx, cy };
     lv_vector_path_append_circle(glow, &c, rad, rad);
@@ -67,22 +81,50 @@ static void draw_backdrop_cb(lv_event_t *e) {
     lv_vector_path_delete(glow);
     lv_vector_path_delete(bg);
     lv_draw_vector_dsc_delete(dsc);
+
+    lv_canvas_finish_layer(ctx->canvas, &layer);
 }
 
 void ui_attach_backdrop(lv_obj_t *scr) {
+    int32_t w = lv_obj_get_width(scr);
+    int32_t h = lv_obj_get_height(scr);
+    if (w <= 0 || h <= 0) {
+        return;
+    }
     backdrop_ctx_t *ctx = (backdrop_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
+        return;
+    }
+    ctx->buf = lv_draw_buf_create((uint32_t)w, (uint32_t)h, LV_COLOR_FORMAT_XRGB8888, LV_STRIDE_AUTO);
+    if (!ctx->buf) {
+        free(ctx);
         return;
     }
     ctx->top = 0x111a3au;
     ctx->middle = 0x0b1128u;
     ctx->glow = 0x3b3f8au;
-    lv_obj_add_event_cb(scr, draw_backdrop_cb, LV_EVENT_DRAW_MAIN, ctx);
-    lv_obj_add_event_cb(scr, free_ctx_on_delete, LV_EVENT_DELETE, ctx);
+    ctx->scr = scr;
+
+    ctx->canvas = lv_canvas_create(scr);
+    if (!ctx->canvas) {
+        lv_draw_buf_destroy(ctx->buf);
+        free(ctx);
+        return;
+    }
+    lv_obj_remove_style_all(ctx->canvas);
+    lv_obj_set_pos(ctx->canvas, 0, 0);
+    lv_obj_set_size(ctx->canvas, w, h);
+    lv_obj_set_clickable(ctx->canvas, false);
+    ui_set_scrollable(ctx->canvas, false);
+    lv_canvas_set_draw_buf(ctx->canvas, ctx->buf);
+    lv_obj_add_event_cb(ctx->canvas, backdrop_delete_cb, LV_EVENT_DELETE, ctx);
+    lv_obj_set_user_data(scr, ctx);
+
+    render_backdrop_canvas(ctx);
 }
 
 void ui_backdrop_update(lv_obj_t *scr, const ui_backdrop_t *b) {
-    backdrop_ctx_t *ctx = (backdrop_ctx_t *)ui_find_event_ctx(scr, draw_backdrop_cb);
+    backdrop_ctx_t *ctx = scr ? (backdrop_ctx_t *)lv_obj_get_user_data(scr) : NULL;
     if (!ctx || !b) {
         return;
     }
@@ -92,7 +134,7 @@ void ui_backdrop_update(lv_obj_t *scr, const ui_backdrop_t *b) {
     ctx->top = b->top;
     ctx->middle = b->middle;
     ctx->glow = b->glow;
-    lv_obj_invalidate(scr);
+    render_backdrop_canvas(ctx);
 }
 
 /* ---------- 2. Fritsch-Carlson Monotone Cubic Bezier Curve ---------- */

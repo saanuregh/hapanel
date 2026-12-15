@@ -365,6 +365,7 @@ int hapanel_ui_init(int width, int height, float scale,
                     const uint8_t *inter, size_t inter_len,
                     const uint8_t *icons, size_t icons_len,
                     int wake_fd);
+void hapanel_ui_size(int *width, int *height);
 void hapanel_ui_destroy(void);
 
 void hapanel_ui_set_layout(const ui_layout_t *layout);

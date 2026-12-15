@@ -169,7 +169,12 @@
               && !(explicitSvc.environment ? SLINT_BACKEND)
               && !(explicitSvc.environment ? SLINT_SCALE_FACTOR);
             "egl renderer selects hapanel-egl and enables hardware.graphics" =
-              autoCfg.services.hapanel.package.pname == "hapanel-egl" && autoCfg.hardware.graphics.enable;
+              autoCfg.services.hapanel.package.pname == "hapanel-egl"
+              && autoCfg.hardware.graphics.enable
+              && autoSvc.serviceConfig.CacheDirectory == "hapanel"
+              && autoSvc.environment.XDG_CACHE_HOME == "/var/cache/hapanel"
+              && !(explicitSvc.serviceConfig ? CacheDirectory)
+              && !(explicitSvc.environment ? XDG_CACHE_HOME);
             "refuses /nix/store tokenFile" = refuses { tokenFile = "/nix/store/fake-token"; };
             "refuses nightPercent > dayPercent" = refuses {
               backlight = {

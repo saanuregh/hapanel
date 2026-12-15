@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"runtime"
@@ -101,7 +102,9 @@ func run(cfg config.Config, token string) error {
 	if scale <= 0 {
 		scale = 1.0
 	}
-	panel, err := ui.New(defaultDesktopWidth, defaultDesktopHeight, scale, onBrightness)
+	winW := max(1, int(math.Round(defaultDesktopWidth*float64(scale))))
+	winH := max(1, int(math.Round(defaultDesktopHeight*float64(scale))))
+	panel, err := ui.New(winW, winH, scale, onBrightness)
 	if err != nil {
 		return err
 	}

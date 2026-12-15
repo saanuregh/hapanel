@@ -208,6 +208,16 @@ int hapanel_ui_init(int width, int height, float scale,
         lv_deinit();
         return -1;
     }
+    int32_t disp_w = lv_display_get_horizontal_resolution(g_app.disp);
+    int32_t disp_h = lv_display_get_vertical_resolution(g_app.disp);
+    if (disp_w > 0) {
+        width = disp_w;
+    }
+    if (disp_h > 0) {
+        height = disp_h;
+    }
+    g_app.width = width;
+    g_app.height = height;
     if (ui_theme_init(scale, inter, inter_len, icons, icons_len) != 0) {
         ui_backend_destroy();
         lv_deinit();
@@ -222,6 +232,7 @@ int hapanel_ui_init(int width, int height, float scale,
     g_app.scr = lv_screen_active();
     lv_obj_remove_style_all(g_app.scr);
     lv_obj_set_size(g_app.scr, width, height);
+    lv_obj_update_layout(g_app.scr);
     lv_obj_set_style_bg_color(g_app.scr, ui_color(UI_COL_BACKGROUND), 0);
     lv_obj_set_style_bg_opa(g_app.scr, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(g_app.scr, false);
@@ -293,6 +304,15 @@ int hapanel_ui_init(int width, int height, float scale,
 
     g_app.initialized = true;
     return 0;
+}
+
+void hapanel_ui_size(int *width, int *height) {
+    if (width) {
+        *width = g_app.width;
+    }
+    if (height) {
+        *height = g_app.height;
+    }
 }
 
 void hapanel_ui_destroy(void) {

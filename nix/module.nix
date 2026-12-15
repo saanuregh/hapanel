@@ -159,9 +159,13 @@ in
       unitConfig = {
         ConditionPathExists = cfg.tokenFile;
       };
-      environment = lib.optionalAttrs (cfg.scaleFactor != null) {
-        HAPANEL_SCALE_FACTOR = builtins.toJSON cfg.scaleFactor;
-      };
+      environment =
+        lib.optionalAttrs (cfg.scaleFactor != null) {
+          HAPANEL_SCALE_FACTOR = builtins.toJSON cfg.scaleFactor;
+        }
+        // lib.optionalAttrs (cfg.renderer == "egl") {
+          XDG_CACHE_HOME = "/var/cache/hapanel";
+        };
       serviceConfig = {
         Type = "notify";
         ExecStart = "${lib.getExe cfg.package} --config ${configFile}";
@@ -207,6 +211,9 @@ in
         LockPersonality = true;
         SystemCallArchitectures = "native";
         MemoryMax = lib.mkDefault "256M";
+      }
+      // lib.optionalAttrs (cfg.renderer == "egl") {
+        CacheDirectory = "hapanel";
       }
       // lib.optionalAttrs explicitBacklight {
         ReadWritePaths = [ "${cfg.backlight.device}/brightness" ];

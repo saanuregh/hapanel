@@ -145,6 +145,15 @@ func New(width, height int, scale float32, onBrightness func(bool)) (*Panel, err
 	mb.wake = func() { C.hapanel_ui_wake() }
 	mb.mu.Unlock()
 
+	var actualW, actualH C.int
+	C.hapanel_ui_size(&actualW, &actualH)
+	if actualW > 0 {
+		width = int(actualW)
+	}
+	if actualH > 0 {
+		height = int(actualH)
+	}
+
 	return &Panel{
 		width:        width,
 		height:       height,
@@ -153,6 +162,9 @@ func New(width, height int, scale float32, onBrightness func(bool)) (*Panel, err
 		onBrightness: onBrightness,
 	}, nil
 }
+
+// Size returns the active display width and height in physical pixels.
+func (p *Panel) Size() (int, int) { return p.width, p.height }
 
 // Mailbox returns the panel's thread-safe UI-thread wake mailbox.
 func (p *Panel) Mailbox() *Mailbox { return p.mailbox }
@@ -296,8 +308,22 @@ func (p *Panel) RunLoop(ctx context.Context, ctrl *view.Controller) error {
 	})
 	defer stopWake()
 
+	dispatchEvents := func() bool {
+		events := p.PollEvents()
+		if len(events) == 0 {
+			return false
+		}
+		for _, ev := range events {
+			if ctrl != nil {
+				ctrl.HandleEvent(ev)
+			}
+		}
+		return true
+	}
+
 	for ctx.Err() == nil {
 		p.mailbox.Drain()
+		dispatchEvents()
 
 		now := time.Now()
 		if ctrl != nil {
@@ -306,10 +332,10 @@ func (p *Panel) RunLoop(ctx context.Context, ctrl *view.Controller) error {
 
 		waitMS := uint32(C.hapanel_ui_step())
 
-		for _, ev := range p.PollEvents() {
-			if ctrl != nil {
-				ctrl.HandleEvent(ev)
-			}
+		if dispatchEvents() {
+			// Re-step LVGL so invalidations from HandleEvent (sheets, cards, page
+			// changes) render or refresh waitMS instead of sleeping until the next timer.
+			waitMS = uint32(C.hapanel_ui_step())
 		}
 
 		if ctx.Err() != nil {

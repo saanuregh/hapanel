@@ -113,6 +113,10 @@ func TestHeadlessInitRenderAndLifecycle(t *testing.T) {
 	}
 	defer p.Close()
 
+	if w, h := p.Size(); w != 432 || h != 898 {
+		t.Fatalf("Size() = %dx%d, want 432x898", w, h)
+	}
+
 	p.SetBrightness(true)
 	if !lastBright.Load() {
 		t.Fatalf("SetBrightness callback not invoked")
