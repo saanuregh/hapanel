@@ -406,3 +406,7 @@ func (p *Panel) runningAnims() uint32 {
 func (p *Panel) stepOnce() uint32 {
 	return uint32(C.hapanel_ui_step())
 }
+
+func (p *Panel) pointer(x, y int32, pressed bool) {
+	C.hapanel_ui_headless_pointer(C.int32_t(x), C.int32_t(y), C.bool(pressed))
+}

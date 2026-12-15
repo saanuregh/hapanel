@@ -9,14 +9,25 @@
 
 static struct {
     lv_display_t *disp;
+    lv_indev_t *indev;
     uint8_t *draw_buf;
     uint8_t *frame_buf;
     int width;
     int height;
     int wake_fd;
+    int32_t ptr_x;
+    int32_t ptr_y;
+    bool ptr_pressed;
 } g_hl = {
     .wake_fd = -1,
 };
+
+static void headless_indev_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+    (void)indev;
+    data->point.x = g_hl.ptr_x;
+    data->point.y = g_hl.ptr_y;
+    data->state = g_hl.ptr_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
 
 const char *hapanel_ui_backend_name(void) {
     return "headless";
@@ -61,6 +72,11 @@ lv_display_t *ui_backend_init(int width, int height, int wake_fd) {
     lv_display_set_buffers(disp, g_hl.draw_buf, NULL, (uint32_t)bytes, LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(disp, headless_flush_cb);
     g_hl.disp = disp;
+    g_hl.indev = lv_indev_create();
+    lv_indev_set_type(g_hl.indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_mode(g_hl.indev, LV_INDEV_MODE_EVENT);
+    lv_indev_set_read_cb(g_hl.indev, headless_indev_read_cb);
+    lv_indev_set_display(g_hl.indev, disp);
     return disp;
 }
 
@@ -69,10 +85,14 @@ void ui_backend_destroy(void) {
     free(g_hl.frame_buf);
     g_hl.draw_buf = NULL;
     g_hl.frame_buf = NULL;
+    g_hl.indev = NULL;
     g_hl.disp = NULL;
     g_hl.width = 0;
     g_hl.height = 0;
     g_hl.wake_fd = -1;
+    g_hl.ptr_x = 0;
+    g_hl.ptr_y = 0;
+    g_hl.ptr_pressed = false;
 }
 
 int ui_backend_wait(int timeout_ms) {
@@ -130,6 +150,16 @@ int hapanel_ui_headless_capture_rgb(uint8_t *out_rgb, size_t out_len) {
         out_rgb[i * 3u + 2u] = g_hl.frame_buf[i * 4u + 0u];
     }
     return 0;
+}
+
+void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed) {
+    if (!g_hl.indev) {
+        return;
+    }
+    g_hl.ptr_x = x;
+    g_hl.ptr_y = y;
+    g_hl.ptr_pressed = pressed;
+    lv_indev_read(g_hl.indev);
 }
 
 #endif /* !LV_USE_LINUX_DRM && !LV_USE_SDL */

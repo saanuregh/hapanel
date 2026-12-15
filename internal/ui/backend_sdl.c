@@ -82,4 +82,10 @@ int hapanel_ui_headless_capture_rgb(uint8_t *out_rgb, size_t out_len) {
     return -1;
 }
 
+void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed) {
+    (void)x;
+    (void)y;
+    (void)pressed;
+}
+
 #endif /* LV_USE_SDL */

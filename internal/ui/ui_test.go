@@ -645,3 +645,76 @@ func TestTodoInPlacePreservesSiblingSpinner(t *testing.T) {
 		t.Fatalf("expected restored todo frame to match initial rest frame")
 	}
 }
+
+func TestPagerSwipeRespectsScrollOneAndThreshold(t *testing.T) {
+	// Match sr-f1 geometry (1080x2246 @ 2.5x) so scroll_limit and snap math
+	// match the real wall panel.
+	p, err := New(1080, 2246, 2.5, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	pages := []view.PageView{
+		{Title: "Home"},
+		{Title: "Rooms"},
+		{Title: "Media"},
+		{Title: "Lists"},
+	}
+	p.SetLayout(pages)
+	for i, pg := range pages {
+		p.UpdatePage(i, pg)
+	}
+	p.Advance(100)
+	_ = p.PollEvents()
+
+	swipe := func(deltaX int32, steps int, stepMS uint32) int {
+		startX, y := int32(540), int32(1000)
+		p.pointer(startX, y, true)
+		p.Advance(stepMS)
+		for i := 1; i <= steps; i++ {
+			x := startX + (deltaX*int32(i))/int32(steps)
+			p.pointer(x, y, true)
+			p.Advance(stepMS)
+		}
+		p.pointer(startX+deltaX, y, false)
+		p.Advance(800)
+
+		page := -1
+		for _, ev := range p.PollEvents() {
+			if ev.Kind == view.EventPageChanged {
+				page = ev.Page
+			}
+		}
+		return page
+	}
+
+	// Tiny 80 px drag (~5 mm) must snap back to page 0.
+	if got := swipe(-80, 4, 10); got != -1 {
+		t.Errorf("tiny 80px swipe changed page to %d, want no change (stay on page 0)", got)
+	}
+	p.ShowPage(0)
+	p.Advance(50)
+	_ = p.PollEvents()
+
+	// Short 240 px swipe (~15 mm, <1/4 screen) must advance exactly one page (0 -> 1).
+	if got := swipe(-240, 5, 10); got != 1 {
+		t.Errorf("short 240px swipe landed on page %d, want 1", got)
+	}
+	p.ShowPage(0)
+	p.Advance(50)
+	_ = p.PollEvents()
+
+	// Fast 420 px flick must still advance at most one page (scroll_one: 0 -> 1, never last page 4).
+	if got := swipe(-420, 6, 10); got != 1 {
+		t.Errorf("fast 420px left swipe landed on page %d, want 1", got)
+	}
+
+	// Fast 420 px right flick from page 3 must go back at most one page (3 -> 2, never 0).
+	p.ShowPage(3)
+	p.Advance(50)
+	_ = p.PollEvents()
+	if got := swipe(420, 6, 10); got != 2 {
+		t.Errorf("fast 420px right swipe from page 3 landed on page %d, want 2", got)
+	}
+}

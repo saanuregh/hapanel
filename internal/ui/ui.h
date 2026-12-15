@@ -409,6 +409,7 @@ void hapanel_ui_wake(void);
 
 void hapanel_ui_headless_advance(uint32_t ms);
 int hapanel_ui_headless_capture_rgb(uint8_t *out_rgb, size_t out_len);
+void hapanel_ui_headless_pointer(int32_t x, int32_t y, bool pressed);
 uint32_t hapanel_ui_running_anims(void);
 
 #endif /* HAPANEL_UI_H */

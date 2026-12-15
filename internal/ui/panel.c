@@ -261,7 +261,7 @@ int hapanel_ui_init(int width, int height, float scale,
     for (lv_indev_t *indev = lv_indev_get_next(NULL); indev; indev = lv_indev_get_next(indev)) {
         if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
             lv_indev_set_scroll_limit(indev, (uint8_t)scroll_limit);
-            lv_indev_set_scroll_throw(indev, 6);
+            lv_indev_set_scroll_throw(indev, 14);
         }
     }
 
@@ -289,7 +289,9 @@ int hapanel_ui_init(int width, int height, float scale,
     lv_obj_set_layout(g_app.pager, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(g_app.pager, LV_FLEX_FLOW_ROW);
     lv_obj_set_scroll_dir(g_app.pager, LV_DIR_HOR);
-    lv_obj_set_scroll_snap_x(g_app.pager, LV_SCROLL_SNAP_START);
+    /* LVGL v9.6.0 init_scroll_limits omits ±1 on X for SNAP_START, bypassing scroll_one;
+     * SNAP_CENTER aligns identically on full-width pages and enforces ±1 page per swipe. */
+    lv_obj_set_scroll_snap_x(g_app.pager, LV_SCROLL_SNAP_CENTER);
     lv_obj_set_scrollbar_mode(g_app.pager, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_scroll_one(g_app.pager, true);
     lv_obj_set_style_anim_duration(g_app.pager, 220, 0);
