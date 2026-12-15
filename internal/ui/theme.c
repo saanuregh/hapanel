@@ -3,6 +3,7 @@
 #include "ui_internal.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,17 @@ static struct {
     .inter_fd = -1,
     .icons_fd = -1,
 };
+
+static const lv_style_prop_t g_press_trans_props[] = {
+    LV_STYLE_BG_OPA,
+    LV_STYLE_BG_COLOR,
+    LV_STYLE_BORDER_OPA,
+    LV_STYLE_BORDER_COLOR,
+    LV_STYLE_OPA,
+    0,
+};
+static lv_style_transition_dsc_t g_press_in_trans;
+static lv_style_transition_dsc_t g_press_out_trans;
 
 static int create_font_memfd(const char *name, const uint8_t *data, size_t len) {
     if (!data || len == 0) {
@@ -165,6 +177,11 @@ int ui_theme_init(float scale,
         ui_theme_destroy();
         return -3;
     }
+
+    lv_style_transition_dsc_init(&g_press_in_trans, g_press_trans_props,
+                                 lv_anim_path_linear, 0, 0, NULL);
+    lv_style_transition_dsc_init(&g_press_out_trans, g_press_trans_props,
+                                 lv_anim_path_ease_out, 130, 0, NULL);
     return 0;
 }
 
@@ -223,6 +240,132 @@ void ui_set_press_feedback(lv_obj_t *obj) {
     lv_obj_set_style_bg_opa(obj, UI_OPA_PRESSED, LV_STATE_PRESSED);
     lv_obj_set_style_border_color(obj, ui_color(UI_COL_BRIGHT), LV_STATE_PRESSED);
     lv_obj_set_style_border_opa(obj, UI_OPA_PRESSED_BDR, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(obj, &g_press_in_trans, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(obj, &g_press_out_trans, 0);
+}
+
+void ui_set_press_opa_feedback(lv_obj_t *obj) {
+    if (!obj) {
+        return;
+    }
+    lv_obj_set_style_opa(obj, 180, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(obj, &g_press_in_trans, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(obj, &g_press_out_trans, 0);
+}
+
+static uint32_t mix_chan(uint32_t a, uint32_t b, float factor) {
+    long v = lroundf((float)a + (float)((int32_t)b - (int32_t)a) * factor);
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return (uint32_t)v;
+}
+
+ui_rgb_t ui_mix_rgb(ui_rgb_t a, ui_rgb_t b, float factor) {
+    if (factor <= 0.0f) {
+        return a & 0x00ffffffu;
+    }
+    if (factor >= 1.0f) {
+        return b & 0x00ffffffu;
+    }
+    return (mix_chan((a >> 16) & 0xffu, (b >> 16) & 0xffu, factor) << 16) |
+           (mix_chan((a >> 8) & 0xffu, (b >> 8) & 0xffu, factor) << 8) |
+           mix_chan(a & 0xffu, b & 0xffu, factor);
+}
+
+ui_rgb_t ui_error_text_color(void) {
+    return ui_mix_rgb(UI_COL_BAD, UI_COL_BRIGHT, 0.25f);
+}
+
+static void spinner_rot_exec_cb(void *obj, int32_t v) {
+    lv_arc_set_rotation((lv_obj_t *)obj, v);
+}
+
+lv_obj_t *ui_spinner_create(lv_obj_t *parent, int32_t size, int32_t stroke_px) {
+    if (stroke_px < 1) {
+        stroke_px = 1;
+    }
+    lv_obj_t *arc = lv_arc_create(parent);
+    lv_obj_remove_style_all(arc);
+    lv_obj_set_size(arc, size, size);
+    lv_obj_set_clickable(arc, false);
+    ui_set_scrollable(arc, false);
+    lv_arc_set_bg_angles(arc, 0, 360);
+    lv_arc_set_angles(arc, 0, 105);
+    lv_arc_set_rotation(arc, 270);
+    lv_obj_set_style_arc_width(arc, stroke_px, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, stroke_px, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(arc, true, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, ui_color(UI_COL_BRIGHT), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(arc, UI_OPA_TRACK, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_hidden(arc, true);
+    return arc;
+}
+
+void ui_spinner_set_active(lv_obj_t *arc, bool active, ui_rgb_t color) {
+    if (!arc) {
+        return;
+    }
+    if (active) {
+        lv_obj_set_style_arc_color(arc, ui_color(color), LV_PART_INDICATOR);
+        lv_obj_set_hidden(arc, false);
+        if (!lv_anim_get(arc, spinner_rot_exec_cb)) {
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, arc);
+            lv_anim_set_exec_cb(&a, spinner_rot_exec_cb);
+            lv_anim_set_values(&a, 0, 360);
+            lv_anim_set_duration(&a, 900);
+            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+            lv_anim_set_path_cb(&a, lv_anim_path_linear);
+            lv_anim_start(&a);
+        }
+    } else {
+        lv_anim_delete(arc, spinner_rot_exec_cb);
+        lv_obj_set_hidden(arc, true);
+    }
+}
+
+void ui_start_ease_anim(void *var, lv_anim_exec_xcb_t cb,
+                        int32_t from, int32_t to, uint32_t ms) {
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, var);
+    lv_anim_set_exec_cb(&a, cb);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
+void ui_action_apply_card_border(lv_obj_t *card, ui_action_state_t action,
+                                 ui_rgb_t rest_bg, lv_opa_t rest_bg_opa,
+                                 ui_rgb_t rest_bdr, lv_opa_t rest_bdr_opa) {
+    if (!card) {
+        return;
+    }
+    switch (action) {
+    case UI_ACTION_ERROR:
+        lv_obj_set_style_bg_color(card, ui_color(UI_COL_BAD), 0);
+        lv_obj_set_style_bg_opa(card, UI_OPA_ERR_BG, 0);
+        lv_obj_set_style_border_color(card, ui_color(UI_COL_BAD), 0);
+        lv_obj_set_style_border_opa(card, UI_OPA_ERR_BDR, 0);
+        break;
+    case UI_ACTION_BUSY:
+        lv_obj_set_style_bg_color(card, ui_color(rest_bg), 0);
+        lv_obj_set_style_bg_opa(card, rest_bg_opa, 0);
+        lv_obj_set_style_border_color(card, ui_color(UI_COL_BRIGHT), 0);
+        lv_obj_set_style_border_opa(card, UI_OPA_BUSY_BDR, 0);
+        break;
+    case UI_ACTION_NONE:
+    default:
+        lv_obj_set_style_bg_color(card, ui_color(rest_bg), 0);
+        lv_obj_set_style_bg_opa(card, rest_bg_opa, 0);
+        lv_obj_set_style_border_color(card, ui_color(rest_bdr), 0);
+        lv_obj_set_style_border_opa(card, rest_bdr_opa, 0);
+        break;
+    }
 }
 
 lv_obj_t *ui_make_card(lv_obj_t *parent, int32_t w, int32_t h) {
@@ -239,8 +382,7 @@ lv_obj_t *ui_make_card(lv_obj_t *parent, int32_t w, int32_t h) {
     lv_obj_set_style_bg_opa(card, UI_OPA_CARD, 0);
     lv_obj_set_style_border_color(card, ui_color(UI_COL_BRIGHT), 0);
     lv_obj_set_style_border_opa(card, UI_OPA_BORDER, 0);
-    int32_t bw = (int32_t)fmaxf(1.0f, sc * 0.6f);
-    lv_obj_set_style_border_width(card, bw, 0);
+    lv_obj_set_style_border_width(card, ui_hairline_w(sc), 0);
     lv_obj_set_style_radius(card, ui_S(sc, UI_RADIUS_LOGICAL), 0);
     ui_set_scrollable(card, false);
     return card;

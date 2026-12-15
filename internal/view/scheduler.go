@@ -21,6 +21,7 @@ type DueTimers struct {
 	Idle          bool
 	Rest          bool
 	Watchdog      bool
+	Actions       bool
 }
 
 // Scheduler manages all UI-thread deadlines without background goroutines so
@@ -44,6 +45,9 @@ type Scheduler struct {
 
 	watchdogEvery time.Duration
 	watchdogAt    time.Time
+
+	actionActive bool
+	actionAt     time.Time
 }
 
 // NewScheduler initializes the scheduler anchored at now.
@@ -105,6 +109,17 @@ func (s *Scheduler) SetWatchdog(interval time.Duration, now time.Time) {
 	s.watchdogAt = now.Add(interval)
 }
 
+// SetActionDeadline arms or clears the one-shot deadline for in-flight action transitions.
+func (s *Scheduler) SetActionDeadline(active bool, at time.Time) {
+	if !active || at.IsZero() {
+		s.actionActive = false
+		s.actionAt = time.Time{}
+		return
+	}
+	s.actionActive = true
+	s.actionAt = at
+}
+
 // NextDeadline returns the earliest active deadline, or false if none are armed.
 func (s *Scheduler) NextDeadline() (time.Time, bool) {
 	var best time.Time
@@ -125,6 +140,7 @@ func (s *Scheduler) NextDeadline() (time.Time, bool) {
 	consider(s.idleActive, s.idleAt)
 	consider(s.restActive, s.restAt)
 	consider(s.watchdogEvery > 0, s.watchdogAt)
+	consider(s.actionActive, s.actionAt)
 	return best, has
 }
 
@@ -173,6 +189,10 @@ func (s *Scheduler) Due(now time.Time) DueTimers {
 	if s.watchdogEvery > 0 && !now.Before(s.watchdogAt) {
 		due.Watchdog = true
 		s.watchdogAt = now.Add(s.watchdogEvery)
+	}
+	if s.actionActive && !now.Before(s.actionAt) {
+		due.Actions = true
+		s.actionActive = false
 	}
 	return due
 }

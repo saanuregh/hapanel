@@ -6,20 +6,17 @@
 
 #define MDI_CLOSE "\xF3\xB0\x85\x96" /* U+F0156 */
 
-/* Builders implemented in sheet_parts.c */
-extern void ui_sheet_build_slider(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
-extern void ui_sheet_build_swatches(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
-extern void ui_sheet_build_presets(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
-extern void ui_sheet_build_power(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
-extern void ui_sheet_build_history(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
-extern void ui_sheet_build_weather(lv_obj_t *parent, int32_t width, const ui_sheet_t *s,
-                                   lv_obj_t **out_sky);
-extern void ui_sheet_build_details(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
-
 typedef struct {
     bool open;
+    bool controls_built;
+    bool info_built;
     ui_sheet_kind_t last_kind;
-    char last_name[96];
+    char *last_name;
+    int32_t last_swatch_count;
+    int32_t last_preset_count;
+    bool last_can_toggle;
+    int32_t last_level_steps;
+    uint64_t last_info_hash;
 
     int32_t screen_w;
     int32_t screen_h;
@@ -35,23 +32,125 @@ typedef struct {
     lv_obj_t *hdr_name;
     lv_obj_t *hdr_since;
 
-    lv_obj_t *content_box;
+    lv_obj_t *controls_box;
+    lv_obj_t *big_val_lbl;
+    lv_obj_t *big_unit_lbl;
+    ui_sheet_controls_t *controls;
+
+    lv_obj_t *info_box;
     lv_obj_t *weather_sky;
 } sheet_ctx_t;
 
+static void panel_translate_y_exec_cb(void *obj, int32_t v) {
+    lv_obj_set_style_translate_y((lv_obj_t *)obj, v, 0);
+}
+
+static void scrim_bg_opa_exec_cb(void *obj, int32_t v) {
+    lv_obj_set_style_bg_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
+}
+
+static uint64_t fnv_bytes(uint64_t h, const void *data, size_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+static uint64_t fnv_str(uint64_t h, const char *s) {
+    const char *v = ui_str(s);
+    return fnv_bytes(h, v, strlen(v) + 1);
+}
+
+static uint64_t sheet_info_hash(const ui_sheet_t *s) {
+    uint64_t h = 14695981039346656037ull;
+    uint8_t flags = (uint8_t)((s->loading ? 1u : 0u) | (s->has_graph ? 2u : 0u));
+    h = fnv_bytes(h, &flags, sizeof(flags));
+    h = fnv_str(h, s->graph_low);
+    h = fnv_str(h, s->graph_high);
+
+    if (s->has_graph && s->graph.seg_count > 0 && s->graph.segs) {
+        h = fnv_bytes(h, &s->accent, sizeof(s->accent));
+        h = fnv_bytes(h, &s->graph.start_x, sizeof(s->graph.start_x));
+        h = fnv_bytes(h, &s->graph.start_y, sizeof(s->graph.start_y));
+        h = fnv_bytes(h, &s->graph.seg_count, sizeof(s->graph.seg_count));
+        h = fnv_bytes(h, s->graph.segs, (size_t)s->graph.seg_count * sizeof(ui_cubic_seg_t));
+    }
+
+    int32_t tl_cnt = s->timeline ? s->timeline_count : 0;
+    h = fnv_bytes(h, &tl_cnt, sizeof(tl_cnt));
+    for (int32_t i = 0; i < tl_cnt; i++) {
+        h = fnv_bytes(h, &s->timeline[i].start, sizeof(s->timeline[i].start));
+        h = fnv_bytes(h, &s->timeline[i].fraction, sizeof(s->timeline[i].fraction));
+        h = fnv_bytes(h, &s->timeline[i].color, sizeof(s->timeline[i].color));
+    }
+
+    int32_t gt_cnt = s->graph_times ? s->graph_time_count : 0;
+    h = fnv_bytes(h, &gt_cnt, sizeof(gt_cnt));
+    for (int32_t i = 0; i < gt_cnt; i++) {
+        h = fnv_bytes(h, &s->graph_times[i].x, sizeof(s->graph_times[i].x));
+        h = fnv_str(h, s->graph_times[i].text);
+    }
+
+    int32_t det_cnt = s->details ? s->detail_count : 0;
+    h = fnv_bytes(h, &det_cnt, sizeof(det_cnt));
+    for (int32_t i = 0; i < det_cnt; i++) {
+        h = fnv_str(h, s->details[i].label);
+        h = fnv_str(h, s->details[i].value);
+    }
+    return h;
+}
+
+static void sheet_reset_closed(sheet_ctx_t *ctx) {
+    if (!ctx) {
+        return;
+    }
+    ctx->open = false;
+    ctx->controls_built = false;
+    ctx->info_built = false;
+    ctx->weather_sky = NULL;
+    ctx->big_val_lbl = NULL;
+    ctx->big_unit_lbl = NULL;
+    if (ctx->panel) {
+        lv_anim_delete(ctx->panel, NULL);
+        lv_obj_set_style_translate_y(ctx->panel, 0, 0);
+    }
+    if (ctx->root) {
+        lv_anim_delete(ctx->root, NULL);
+        lv_obj_set_style_bg_opa(ctx->root, 153, 0);
+    }
+    ui_sheet_controls_stop_anims(ctx->controls);
+    if (ctx->controls_box) {
+        lv_obj_clean(ctx->controls_box);
+    }
+    ui_sheet_controls_free(ctx->controls);
+    ctx->controls = NULL;
+    if (ctx->info_box) {
+        lv_obj_clean(ctx->info_box);
+    }
+    if (ctx->root) {
+        lv_obj_set_hidden(ctx->root, true);
+    }
+}
+
 static void sheet_delete_cb(lv_event_t *e) {
-    free(lv_event_get_user_data(e));
+    sheet_ctx_t *ctx = (sheet_ctx_t *)lv_event_get_user_data(e);
+    if (!ctx) {
+        return;
+    }
+    ui_sheet_controls_free(ctx->controls);
+    ctx->controls = NULL;
+    free(ctx->last_name);
+    ctx->last_name = NULL;
+    free(ctx);
 }
 
 static void sheet_close_now(sheet_ctx_t *ctx) {
     if (!ctx) {
         return;
     }
-    ctx->open = false;
-    ctx->weather_sky = NULL;
-    if (ctx->root) {
-        lv_obj_set_hidden(ctx->root, true);
-    }
+    sheet_reset_closed(ctx);
     ui_push_simple(UI_EVENT_SHEET_CLOSED);
 }
 
@@ -67,27 +166,38 @@ static void close_btn_click_cb(lv_event_t *e) {
     sheet_close_now(ctx);
 }
 
-static void build_big_value(lv_obj_t *parent, int32_t width, const ui_sheet_t *s) {
+static lv_obj_t *make_section_box(lv_obj_t *parent, int32_t width, int32_t pad_row) {
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, width, LV_SIZE_CONTENT);
+    lv_obj_set_layout(box, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(box, pad_row, 0);
+    ui_set_scrollable(box, false);
+    return box;
+}
+
+static void build_big_value(sheet_ctx_t *ctx, const ui_sheet_t *s) {
     float sc = ui_scale();
     const ui_fonts_t *f = ui_fonts();
 
-    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_t *row = lv_obj_create(ctx->controls_box);
     lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, width, LV_SIZE_CONTENT);
+    lv_obj_set_size(row, ctx->inner_w, LV_SIZE_CONTENT);
     lv_obj_set_layout(row, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(row, ui_S(sc, 2.0f), 0);
     ui_set_scrollable(row, false);
 
-    lv_obj_t *val = ui_make_label(row, s->value, f->display_sb,
-                                  s->available ? UI_COL_TEXT : UI_COL_FAINT);
-    lv_obj_set_style_text_letter_space(val, -ui_S(sc, 1.5f), 0);
+    ctx->big_val_lbl = ui_make_label(row, s->value, f->display_sb,
+                                     s->available ? UI_COL_TEXT : UI_COL_FAINT);
+    lv_obj_set_style_text_letter_space(ctx->big_val_lbl, -ui_S(sc, 1.5f), 0);
 
-    if (s->unit && s->unit[0] != '\0') {
-        lv_obj_t *u = ui_make_label(row, s->unit, f->value, UI_COL_MUTED);
-        lv_obj_set_style_pad_top(u, ui_S(sc, 6.0f), 0);
-    }
+    bool has_unit = (s->unit && s->unit[0] != '\0');
+    ctx->big_unit_lbl = ui_make_label(row, has_unit ? s->unit : "", f->value, UI_COL_MUTED);
+    lv_obj_set_style_pad_top(ctx->big_unit_lbl, ui_S(sc, 6.0f), 0);
+    lv_obj_set_hidden(ctx->big_unit_lbl, !has_unit);
 }
 
 lv_obj_t *ui_sheet_create(lv_obj_t *parent) {
@@ -232,14 +342,9 @@ lv_obj_t *ui_sheet_create(lv_obj_t *parent) {
     lv_obj_t *cls_ico = ui_make_label(cls_btn, MDI_CLOSE, f->ico_20, UI_COL_MUTED);
     lv_obj_center(cls_ico);
 
-    /* Kind-specific content container */
-    ctx->content_box = lv_obj_create(ctx->body);
-    lv_obj_remove_style_all(ctx->content_box);
-    lv_obj_set_size(ctx->content_box, inner_w, LV_SIZE_CONTENT);
-    lv_obj_set_layout(ctx->content_box, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(ctx->content_box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(ctx->content_box, ui_S(sc, 16.0f), 0);
-    ui_set_scrollable(ctx->content_box, false);
+    /* Interactive controls and history/weather/details containers */
+    ctx->controls_box = make_section_box(ctx->body, inner_w, ui_S(sc, 16.0f));
+    ctx->info_box = make_section_box(ctx->body, inner_w, ui_S(sc, 16.0f));
 
     return obj;
 }
@@ -254,20 +359,24 @@ void ui_sheet_update(lv_obj_t *obj, bool open, const ui_sheet_t *s) {
     }
 
     if (!open || !s) {
-        ctx->open = false;
-        ctx->weather_sky = NULL;
-        lv_obj_clean(ctx->content_box);
-        lv_obj_set_hidden(obj, true);
+        sheet_reset_closed(ctx);
         return;
     }
 
     float sc = ui_scale();
-    bool reset_scroll = (!ctx->open || ctx->last_kind != s->kind ||
-                         strcmp(ctx->last_name, ui_str(s->name)) != 0);
+    bool was_open = ctx->open;
+    int32_t swatch_count = s->swatches ? s->swatch_count : 0;
+    int32_t preset_count = s->presets ? s->preset_count : 0;
+    const char *cur_name = ui_str(s->name);
+    bool same_entity = (was_open && ctx->last_kind == s->kind &&
+                        ctx->last_name != NULL && strcmp(ctx->last_name, cur_name) == 0);
+    bool reset_scroll = !same_entity;
+    bool same_controls = (same_entity && ctx->controls_built &&
+                          ctx->last_swatch_count == swatch_count &&
+                          ctx->last_preset_count == preset_count &&
+                          ctx->last_can_toggle == s->can_toggle &&
+                          ctx->last_level_steps == s->level_steps);
     ctx->open = true;
-    ctx->last_kind = s->kind;
-    snprintf(ctx->last_name, sizeof(ctx->last_name), "%s", ui_str(s->name));
-    ctx->weather_sky = NULL;
 
     /* Update header in place */
     if (s->on) {
@@ -281,36 +390,76 @@ void ui_sheet_update(lv_obj_t *obj, bool open, const ui_sheet_t *s) {
     }
     ui_set_label_text(ctx->hdr_icon, s->icon);
     ui_set_label_text(ctx->hdr_name, s->name);
-    ui_set_label_text(ctx->hdr_since, s->since);
-
-    /* Rebuild kind-specific sections cleanly */
-    lv_obj_clean(ctx->content_box);
-
-    if (s->kind != UI_SHEET_WEATHER) {
-        build_big_value(ctx->content_box, ctx->inner_w, s);
-    }
-    if (s->kind == UI_SHEET_LIGHT || s->kind == UI_SHEET_FAN) {
-        ui_sheet_build_slider(ctx->content_box, ctx->inner_w, s);
-    }
-    if (s->swatch_count > 0) {
-        ui_sheet_build_swatches(ctx->content_box, ctx->inner_w, s);
-    }
-    if (s->preset_count > 0) {
-        ui_sheet_build_presets(ctx->content_box, ctx->inner_w, s);
-    }
-    if (s->can_toggle) {
-        ui_sheet_build_power(ctx->content_box, ctx->inner_w, s);
-    }
-    if (s->kind != UI_SHEET_WEATHER) {
-        ui_sheet_build_history(ctx->content_box, ctx->inner_w, s);
+    if (s->action_error && s->action_error[0] != '\0') {
+        ui_set_label_text(ctx->hdr_since, s->action_error);
+        lv_obj_set_style_text_color(ctx->hdr_since, ui_color(ui_error_text_color()), 0);
     } else {
-        ui_sheet_build_weather(ctx->content_box, ctx->inner_w, s, &ctx->weather_sky);
-    }
-    if (s->detail_count > 0) {
-        ui_sheet_build_details(ctx->content_box, ctx->inner_w, s);
+        ui_set_label_text(ctx->hdr_since, s->since);
+        lv_obj_set_style_text_color(ctx->hdr_since, ui_color(UI_COL_MUTED), 0);
     }
 
-    ui_set_scrollable(ctx->scroller, s->kind == UI_SHEET_WEATHER);
+    /* Update controls in place when structural signature matches */
+    if (same_controls) {
+        if (ctx->big_val_lbl) {
+            if (!ui_sheet_controls_is_pressing(ctx->controls) &&
+                s->level_action != UI_ACTION_BUSY) {
+                ui_set_label_text(ctx->big_val_lbl, s->value);
+            }
+            lv_obj_set_style_text_color(ctx->big_val_lbl,
+                                        ui_color(s->available ? UI_COL_TEXT : UI_COL_FAINT), 0);
+        }
+        if (ctx->big_unit_lbl) {
+            bool has_unit = (s->unit && s->unit[0] != '\0');
+            if (has_unit) {
+                ui_set_label_text(ctx->big_unit_lbl, s->unit);
+            }
+            lv_obj_set_hidden(ctx->big_unit_lbl, !has_unit);
+        }
+        ui_sheet_controls_update(ctx->controls, s);
+    } else {
+        ui_sheet_controls_stop_anims(ctx->controls);
+        lv_obj_clean(ctx->controls_box);
+        ui_sheet_controls_free(ctx->controls);
+        ctx->controls = NULL;
+        ctx->big_val_lbl = NULL;
+        ctx->big_unit_lbl = NULL;
+
+        if (s->kind != UI_SHEET_WEATHER) {
+            build_big_value(ctx, s);
+        }
+        ctx->controls = ui_sheet_controls_build(ctx->controls_box, ctx->inner_w,
+                                                ctx->big_val_lbl, s);
+        lv_obj_set_hidden(ctx->controls_box, lv_obj_get_child_count(ctx->controls_box) == 0);
+        ctx->controls_built = true;
+        ctx->last_kind = s->kind;
+        free(ctx->last_name);
+        ctx->last_name = strdup(cur_name);
+        ctx->last_swatch_count = swatch_count;
+        ctx->last_preset_count = preset_count;
+        ctx->last_can_toggle = s->can_toggle;
+        ctx->last_level_steps = s->level_steps;
+    }
+
+    /* Rebuild info section only on structural change, weather, or data change */
+    uint64_t info_hash = (s->kind == UI_SHEET_WEATHER) ? 0 : sheet_info_hash(s);
+    bool rebuild_info = (!same_controls || !ctx->info_built ||
+                         s->kind == UI_SHEET_WEATHER ||
+                         info_hash != ctx->last_info_hash);
+    if (rebuild_info) {
+        ctx->weather_sky = NULL;
+        lv_obj_clean(ctx->info_box);
+        if (s->kind != UI_SHEET_WEATHER) {
+            ui_sheet_build_history(ctx->info_box, ctx->inner_w, s);
+        } else {
+            ui_sheet_build_weather(ctx->info_box, ctx->inner_w, s, &ctx->weather_sky);
+        }
+        if (s->detail_count > 0) {
+            ui_sheet_build_details(ctx->info_box, ctx->inner_w, s);
+        }
+        lv_obj_set_hidden(ctx->info_box, lv_obj_get_child_count(ctx->info_box) == 0);
+        ctx->info_built = true;
+        ctx->last_info_hash = info_hash;
+    }
 
     /* Fit drawer height to body, capped at screen_h - 70px */
     lv_obj_update_layout(ctx->body);
@@ -321,9 +470,22 @@ void ui_sheet_update(lv_obj_t *obj, bool open, const ui_sheet_t *s) {
     int32_t top_inset = ui_S(sc, 14.0f);
     lv_obj_set_height(ctx->panel, panel_h);
     lv_obj_set_height(ctx->scroller, panel_h > top_inset ? panel_h - top_inset : panel_h);
+    ui_set_scrollable(ctx->scroller, want_h > max_h);
 
     if (reset_scroll) {
         lv_obj_scroll_to_y(ctx->scroller, 0, LV_ANIM_OFF);
+    }
+
+    if (!was_open) {
+        lv_anim_delete(ctx->panel, NULL);
+        lv_anim_delete(obj, NULL);
+
+        int32_t start_y = ui_S(sc, 48.0f);
+        lv_obj_set_style_translate_y(ctx->panel, start_y, 0);
+        ui_start_ease_anim(ctx->panel, panel_translate_y_exec_cb, start_y, 0, 180);
+
+        lv_obj_set_style_bg_opa(obj, 0, 0);
+        ui_start_ease_anim(obj, scrim_bg_opa_exec_cb, 0, 153, 160);
     }
 }
 

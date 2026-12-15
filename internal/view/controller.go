@@ -79,6 +79,9 @@ type Controller struct {
 	OpenSheet        *openSheet
 	LayoutGeneration uint64
 
+	actions      map[actionKey]*trackedAction
+	nextActionID uint64
+
 	pages        []pageState
 	currentPage  int
 	statsEnabled bool
@@ -112,6 +115,7 @@ func NewController(renderer Renderer, cmds chan<- ha.Command, opts ...Option) *C
 		History:      make(map[string][]ha.Point),
 		Forecasts:    make(map[look.ForecastKey][]look.ForecastEntry),
 		Extras:       newExtrasState(),
+		actions:      make(map[actionKey]*trackedAction),
 		statsEnabled: true,
 		statsRoot:    "/",
 		lively:       true,
@@ -206,14 +210,16 @@ func (c *Controller) entityInfo(entityID string) *look.EntityInfo {
 	}
 }
 
-func (c *Controller) send(cmd ha.Command) {
+func (c *Controller) send(cmd ha.Command) bool {
 	if c.cmds == nil {
-		return
+		return false
 	}
 	select {
 	case c.cmds <- cmd:
+		return true
 	default:
 		fmt.Fprintf(os.Stderr, "hapanel: dropped a command, the client is busy or gone: %v\n", cmd.Kind)
+		return false
 	}
 }
 
@@ -223,6 +229,9 @@ func (c *Controller) Apply(u ha.Update) {
 	case ha.UpdateConnection:
 		c.status = statusText(u.Connection)
 		c.renderer.SetStatus(c.status, c.message)
+		if u.Connection.Kind != ha.ConnectionConnected {
+			c.failAllActiveActions("Offline", c.localNow())
+		}
 	case ha.UpdateLayout:
 		c.LayoutGeneration++
 		c.applyLayout(u.Layout, u.LayoutErr)
@@ -245,6 +254,9 @@ func (c *Controller) Apply(u ha.Update) {
 				delete(c.Entities, ch.EntityID)
 			}
 			touched = append(touched, ch.EntityID)
+		}
+		for _, eid := range touched {
+			c.noteEntityUpdated(eid)
 		}
 		c.refreshEntities(touched)
 		c.updateMediaProgress()
@@ -285,6 +297,8 @@ func (c *Controller) Apply(u ha.Update) {
 		c.applyTodoItems(u.EntityID, u.Items)
 	case ha.UpdateArt:
 		c.applyAlbumArt(u.EntityID, u.ArtURL, u.ArtBytes)
+	case ha.UpdateActionResult:
+		c.completeActionResult(u, c.localNow())
 	}
 	c.showSky()
 }
@@ -371,7 +385,7 @@ func (c *Controller) HandleEvent(ev Event) {
 		c.renderer.SetSheet(false, SheetView{})
 	case EventSheetToggle:
 		c.touched(now)
-		c.sheetCall("toggle", map[string]any{})
+		c.sheetToggle()
 	case EventSheetLevel:
 		c.touched(now)
 		c.sheetLevel(ev.Level)
@@ -424,6 +438,9 @@ func (c *Controller) Tick(now time.Time) {
 	}
 	if due.Watchdog && c.onWatchdog != nil {
 		c.onWatchdog()
+	}
+	if due.Actions {
+		c.tickActions(now)
 	}
 }
 
@@ -522,17 +539,7 @@ func (c *Controller) tapped(page, section, card int) {
 		return
 	}
 	if found.Kind == dashboard.CardTile && found.Tile != nil {
-		if found.Tile.Action.Kind == dashboard.TapActionMoreInfo {
-			c.held(page, section, card)
-			return
-		}
-		c.send(ha.Command{
-			Kind:       ha.CommandTap,
-			Generation: c.LayoutGeneration,
-			Page:       page,
-			Section:    section,
-			Card:       card,
-		})
+		c.tapTile(page, section, card, found.Tile)
 		return
 	}
 	c.held(page, section, card)

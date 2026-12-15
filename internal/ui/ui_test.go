@@ -306,3 +306,342 @@ func TestMailboxAndRunLoop(t *testing.T) {
 		t.Fatalf("posted mailbox closure did not execute")
 	}
 }
+
+func TestActionStatesZeroShiftAndIdleCPU(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	curve, _ := graph.Build(
+		[]graph.Point{{Time: 0, Value: 19}, {Time: 1, Value: 21.5}, {Time: 2, Value: 20.5}},
+		0, 2, 0.2, graph.Scale{},
+	)
+
+	makePage := func(act view.ActionState, msg string) view.PageView {
+		return view.PageView{
+			Title: "Home",
+			Sections: []view.SectionView{
+				{
+					Title: "Controls",
+					Rows: []view.RowView{
+						{Cells: []view.CardView{
+							{
+								Kind: view.CardTile,
+								Card: 0,
+								Span: 6,
+								Tile: view.TileView{
+									Card: 0, Name: "Lamp", Value: "71%", Accent: 0xffb547,
+									On: true, Available: true, Tappable: true, Level: 0.71, Lamp: true,
+									Action: act, ActionMsg: msg,
+								},
+							},
+							{
+								Kind: view.CardTile,
+								Card: 1,
+								Span: 6,
+								Tile: view.TileView{
+									Card: 1, Name: "Fan", Value: "66%", Accent: 0x36c2d8,
+									On: true, Available: true, Tappable: true, Level: 0.66,
+									Action: act, ActionMsg: msg,
+								},
+							},
+						}},
+						{Cells: []view.CardView{
+							{
+								Kind: view.CardTile,
+								Card: 2,
+								Span: 6,
+								Tile: view.TileView{
+									Card: 2, Name: "Kettle", Value: "Off", Accent: 0xffb547,
+									On: false, Available: true, Tappable: true, Vertical: true, Level: -1,
+									Action: act, ActionMsg: msg,
+								},
+							},
+							{
+								Kind: view.CardTile,
+								Card: 3,
+								Span: 6,
+								Tile: view.TileView{
+									Card: 3, Name: "Temp", Value: "21.3", Unit: "°C", Accent: 0xffb547,
+									Available: true, Tappable: true, HasGraph: true, Graph: curve, Level: -1,
+									Action: act, ActionMsg: msg,
+								},
+							},
+						}},
+						{Cells: []view.CardView{
+							{
+								Kind: view.CardGroup,
+								Card: 4,
+								Span: 12,
+								Group: view.GroupView{
+									Title:     "Office",
+									HasHeader: true,
+									Header: view.TileView{
+										Card: 4, Name: "Desk", Value: "On", Accent: 0xffb547,
+										On: true, Available: true, Tappable: true, Level: -1,
+										Action: act, ActionMsg: msg,
+									},
+									Toggles: []view.TileView{
+										{
+											Card: 5, Name: "Monitor", Value: "On", Accent: 0x36c2d8,
+											On: true, Available: true, Tappable: true, Level: -1,
+											Action: act, ActionMsg: msg,
+										},
+									},
+									Stats: []view.TileView{
+										{
+											Card: 6, Name: "Power", Value: "212", Unit: "W", Accent: 0xffb547,
+											Available: true, Tappable: true, Level: -1,
+											Action: act, ActionMsg: msg,
+										},
+									},
+								},
+							},
+						}},
+						{Cells: []view.CardView{
+							{
+								Kind: view.CardMedia,
+								Card: 7,
+								Span: 12,
+								Media: view.MediaView{
+									Name: "Speaker", Title: "Song", Artist: "Artist",
+									Active: true, Playing: true, PlayAction: act,
+								},
+							},
+						}},
+					},
+				},
+			},
+		}
+	}
+
+	rest := makePage(view.ActionNone, "")
+	p.SetLayout([]view.PageView{rest})
+	p.UpdatePage(0, rest)
+	p.Advance(250)
+
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("resting running anims = %d, want 0", anims)
+	}
+	if wait := p.stepOnce(); wait != lvNoTimer {
+		t.Fatalf("resting hapanel_ui_step() = %#x, want lvNoTimer (%#x)", wait, lvNoTimer)
+	}
+	rgbRest, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB rest: %v", err)
+	}
+
+	// Transition to Busy: pixels must change and spinners must be running.
+	p.UpdatePage(0, makePage(view.ActionBusy, ""))
+	p.Advance(120)
+	if anims := p.runningAnims(); anims == 0 {
+		t.Fatalf("expected running spinner animations while ActionBusy, got 0")
+	}
+	rgbBusy, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB busy: %v", err)
+	}
+	if bytes.Equal(rgbRest, rgbBusy) {
+		t.Fatalf("expected Busy frame pixels to differ from Rest frame")
+	}
+
+	// Transition to Error: pixels must differ from Rest & Busy, and all spinners stop.
+	p.UpdatePage(0, makePage(view.ActionError, "Failed"))
+	p.Advance(250)
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("error state running anims = %d, want 0", anims)
+	}
+	rgbErr, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB error: %v", err)
+	}
+	if bytes.Equal(rgbRest, rgbErr) || bytes.Equal(rgbBusy, rgbErr) {
+		t.Fatalf("expected Error frame pixels to differ from Rest and Busy")
+	}
+
+	// Return to Rest: exact pixel restoration (zero layout shift) and 0% idle CPU.
+	p.UpdatePage(0, rest)
+	p.Advance(300)
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("post-action resting anims = %d, want 0", anims)
+	}
+	if wait := p.stepOnce(); wait != lvNoTimer {
+		t.Fatalf("post-action hapanel_ui_step() = %#x, want lvNoTimer (%#x)", wait, lvNoTimer)
+	}
+	rgbAfter, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB after: %v", err)
+	}
+	if !bytes.Equal(rgbRest, rgbAfter) {
+		t.Fatalf("expected post-action Rest frame to match initial Rest frame bit-for-bit")
+	}
+}
+
+func TestSheetInPlacePreservesSliderAndSpinner(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	base := view.SheetView{
+		Kind:         look.SheetLight,
+		Name:         "Lamp",
+		Value:        "71%",
+		Since:        "Changed 30 min ago",
+		Accent:       0xffbe6b,
+		On:           true,
+		Available:    true,
+		CanToggle:    true,
+		Level:        0.71,
+		LevelLabel:   "Brightness",
+		Preset:       0,
+		Presets:      []string{"Relax", "Focus"},
+		Swatch:       1,
+		Swatches:     []look.RGB{0xff0000, 0xff8000, 0x0044ff},
+		PresetTarget: -1,
+		SwatchTarget: -1,
+	}
+	p.SetSheet(true, base)
+	p.Advance(300) // settle 180ms open lift + 160ms scrim fade
+
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("settled sheet anims = %d, want 0", anims)
+	}
+	rgbRest, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB sheet rest: %v", err)
+	}
+
+	busy := base
+	busy.PowerAction = view.ActionBusy
+	busy.LevelAction = view.ActionBusy
+	busy.SwatchAction = view.ActionBusy
+	busy.SwatchTarget = 2
+	busy.PresetAction = view.ActionBusy
+	busy.PresetTarget = 1
+	p.SetSheet(true, busy)
+	p.Advance(120)
+	if anims := p.runningAnims(); anims < 4 {
+		t.Fatalf("expected 4 active sheet spinners, got %d running anims", anims)
+	}
+	// Trigger an in-place update while spinners are running (simulating history load).
+	busy.Details = []look.StatRow{{Label: "Mode", Value: "Color"}}
+	p.SetSheet(true, busy)
+	p.Advance(40)
+	if anims := p.runningAnims(); anims < 4 {
+		t.Fatalf("in-place sheet update dropped spinners: got %d running anims", anims)
+	}
+
+	errSheet := base
+	errSheet.PowerAction = view.ActionError
+	errSheet.ActionError = "Action failed · try again"
+	p.SetSheet(true, errSheet)
+	p.Advance(250)
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("sheet error anims = %d, want 0", anims)
+	}
+	rgbErr, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB sheet err: %v", err)
+	}
+	if bytes.Equal(rgbRest, rgbErr) {
+		t.Fatalf("expected sheet error pixels to differ from rest")
+	}
+
+	// Return to base and verify zero shift, then close and confirm 0 running anims.
+	p.SetSheet(true, base)
+	p.Advance(250)
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("sheet restored anims = %d, want 0", anims)
+	}
+	rgbAfter, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB sheet after: %v", err)
+	}
+	if !bytes.Equal(rgbRest, rgbAfter) {
+		t.Fatalf("expected restored sheet frame to match initial settled sheet frame")
+	}
+
+	p.SetSheet(false, view.SheetView{})
+	p.Advance(60)
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("closed sheet anims = %d, want 0", anims)
+	}
+	if wait := p.stepOnce(); wait != lvNoTimer {
+		t.Fatalf("closed sheet hapanel_ui_step() = %#x, want lvNoTimer (%#x)", wait, lvNoTimer)
+	}
+}
+
+func TestTodoInPlacePreservesSiblingSpinner(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	makeTodo := func(a1, a2 view.ActionState, t1 bool) view.PageView {
+		return view.PageView{
+			Title: "Lists",
+			Sections: []view.SectionView{
+				{
+					Title: "Shopping",
+					Rows: []view.RowView{
+						{Cells: []view.CardView{
+							{
+								Kind: view.CardTodo,
+								Card: 0,
+								Span: 12,
+								Todo: view.TodoView{
+									Title: "Shopping",
+									Open:  "2 open",
+									Items: []view.TodoRowView{
+										{UID: "u1", Summary: "Milk", Ticked: t1, Action: a1},
+										{UID: "u2", Summary: "Bread", Due: "Due yesterday", Late: true, Action: a2},
+									},
+								},
+							},
+						}},
+					},
+				},
+			},
+		}
+	}
+
+	rest := makeTodo(view.ActionNone, view.ActionNone, false)
+	p.SetLayout([]view.PageView{rest})
+	p.UpdatePage(0, rest)
+	p.Advance(200)
+	rgbRest, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB todo rest: %v", err)
+	}
+
+	p.UpdatePage(0, makeTodo(view.ActionBusy, view.ActionNone, true))
+	p.Advance(100)
+	if anims := p.runningAnims(); anims != 1 {
+		t.Fatalf("todo busy anims = %d, want 1", anims)
+	}
+	// Update sibling row to error in place — row 1's spinner must stay active.
+	p.UpdatePage(0, makeTodo(view.ActionBusy, view.ActionError, true))
+	p.Advance(60)
+	if anims := p.runningAnims(); anims != 1 {
+		t.Fatalf("todo sibling update anims = %d, want 1", anims)
+	}
+
+	// Restore rest and verify zero shift and 0 idle anims.
+	p.UpdatePage(0, rest)
+	p.Advance(250)
+	if anims := p.runningAnims(); anims != 0 {
+		t.Fatalf("todo restored anims = %d, want 0", anims)
+	}
+	rgbAfter, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB todo after: %v", err)
+	}
+	if !bytes.Equal(rgbRest, rgbAfter) {
+		t.Fatalf("expected restored todo frame to match initial rest frame")
+	}
+}

@@ -85,6 +85,12 @@ typedef enum {
     UI_SHEET_WEATHER = 4,
 } ui_sheet_kind_t;
 
+typedef enum {
+    UI_ACTION_NONE = 0,
+    UI_ACTION_BUSY = 1,
+    UI_ACTION_ERROR = 2,
+} ui_action_state_t;
+
 typedef struct {
     float c1x, c1y;
     float c2x, c2y;
@@ -122,6 +128,8 @@ typedef struct {
     bool vertical;
     ui_curve_t graph;
     bool has_graph;
+    ui_action_state_t action;
+    const char *action_msg;
 } ui_tile_t;
 
 typedef struct {
@@ -199,6 +207,9 @@ typedef struct {
     int32_t art_len;
     ui_rgb_t tint;
     float position;
+    ui_action_state_t prev_action;
+    ui_action_state_t play_action;
+    ui_action_state_t next_action;
 } ui_media_t;
 
 typedef struct {
@@ -233,6 +244,7 @@ typedef struct {
     const char *due;
     bool late;
     bool ticked;
+    ui_action_state_t action;
 } ui_todo_row_t;
 
 typedef struct {
@@ -342,6 +354,13 @@ typedef struct {
     int32_t swatch;
     const ui_rgb_t *swatches;
     int32_t swatch_count;
+    ui_action_state_t power_action;
+    ui_action_state_t level_action;
+    ui_action_state_t preset_action;
+    ui_action_state_t swatch_action;
+    int32_t preset_target;
+    int32_t swatch_target;
+    const char *action_error;
     ui_curve_t graph;
     bool has_graph;
     const char *graph_high;
@@ -390,5 +409,6 @@ void hapanel_ui_wake(void);
 
 void hapanel_ui_headless_advance(uint32_t ms);
 int hapanel_ui_headless_capture_rgb(uint8_t *out_rgb, size_t out_len);
+uint32_t hapanel_ui_running_anims(void);
 
 #endif /* HAPANEL_UI_H */

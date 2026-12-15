@@ -56,7 +56,7 @@ func (c *Controller) buildPage(page int) PageView {
 	p := &c.Layout.Pages[page]
 	sections := make([]SectionView, len(p.Sections))
 	for s := range p.Sections {
-		sections[s] = c.buildSection(&p.Sections[s])
+		sections[s] = c.buildSection(page, s, &p.Sections[s])
 	}
 	return PageView{
 		Title:    p.Title,
@@ -65,11 +65,11 @@ func (c *Controller) buildPage(page int) PageView {
 	}
 }
 
-func (c *Controller) buildSection(sec *dashboard.Section) SectionView {
+func (c *Controller) buildSection(page, section int, sec *dashboard.Section) SectionView {
 	rowIndices := sectionRows(sec)
 	rows := make([]RowView, len(rowIndices))
 	for i, indices := range rowIndices {
-		rows[i] = RowView{Cells: c.buildRow(sec, indices)}
+		rows[i] = RowView{Cells: c.buildRow(page, section, sec, indices)}
 	}
 	return SectionView{
 		Title:      sec.Title,
@@ -109,14 +109,14 @@ func (c *Controller) sectionSubtitle(sec *dashboard.Section) string {
 	return fmt.Sprintf("%d on", on)
 }
 
-func (c *Controller) buildRow(sec *dashboard.Section, indices []int) []CardView {
+func (c *Controller) buildRow(page, section int, sec *dashboard.Section, indices []int) []CardView {
 	if len(indices) == 0 {
 		return nil
 	}
 	if sec.Places[indices[0]].Group != dashboard.NoGroup {
-		return []CardView{c.buildGroupCard(sec, indices)}
+		return []CardView{c.buildGroupCard(page, section, sec, indices)}
 	}
-	tiles := c.buildTiles(sec, indices)
+	tiles := c.buildTiles(page, section, sec, indices)
 	tileIdx := 0
 	var start float32
 	cells := make([]CardView, len(indices))
@@ -160,7 +160,7 @@ func (c *Controller) buildRow(sec *dashboard.Section, indices []int) []CardView 
 		case dashboard.CardMedia:
 			cell.Kind = CardMedia
 			if card.Media != nil {
-				cell.Media = c.buildMedia(card.Media)
+				cell.Media = c.buildMedia(page, section, cardIdx, card.Media)
 			}
 		case dashboard.CardCalendar:
 			cell.Kind = CardCalendar
@@ -186,7 +186,7 @@ type domainGroup struct {
 
 // buildTiles builds TileViews for the tile cards in cardIndices, shortening unnamed
 // tiles' friendly names across all same-domain unnamed tiles in the section.
-func (c *Controller) buildTiles(sec *dashboard.Section, cardIndices []int) []TileView {
+func (c *Controller) buildTiles(page, section int, sec *dashboard.Section, cardIndices []int) []TileView {
 	var groups []domainGroup
 	for i, card := range sec.Cards {
 		dom := namedAmong(card)
@@ -232,12 +232,12 @@ func (c *Controller) buildTiles(sec *dashboard.Section, cardIndices []int) []Til
 		if name == "" {
 			name = shortByCard[idx]
 		}
-		out = append(out, c.buildTile(idx, card.Tile, name))
+		out = append(out, c.buildTile(page, section, idx, card.Tile, name))
 	}
 	return out
 }
 
-func (c *Controller) buildTile(index int, tile *dashboard.Tile, name string) TileView {
+func (c *Controller) buildTile(page, section, index int, tile *dashboard.Tile, name string) TileView {
 	st := c.entityInfo(tile.EntityID)
 	val, unit := look.Value(tile.EntityID, st)
 	badge, badgeColor, _ := look.Badge(st)
@@ -262,6 +262,7 @@ func (c *Controller) buildTile(index int, tile *dashboard.Tile, name string) Til
 		lvl = -1.0
 	}
 
+	action, actionMsg := c.cardActionState(page, section, index)
 	tv := TileView{
 		Card:       index,
 		Name:       name,
@@ -278,6 +279,8 @@ func (c *Controller) buildTile(index int, tile *dashboard.Tile, name string) Til
 		BadgeColor: badgeColor,
 		Lamp:       ha.Domain(tile.EntityID) == "light",
 		Vertical:   tile.Vertical,
+		Action:     action,
+		ActionMsg:  actionMsg,
 	}
 
 	if tile.TrendHours > 0 {
@@ -305,7 +308,7 @@ func (c *Controller) shownName(page, section, card int) string {
 	if sec == nil {
 		return ""
 	}
-	tiles := c.buildTiles(sec, []int{card})
+	tiles := c.buildTiles(page, section, sec, []int{card})
 	if len(tiles) == 0 {
 		return ""
 	}

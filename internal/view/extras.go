@@ -88,13 +88,22 @@ func (c *Controller) applyCalendarEvents(entityID string, raw map[string]any) {
 
 func (c *Controller) applyTodoItems(entityID string, raw map[string]any) {
 	items := look.ParseTodo(raw)
-	// HA's fresh list answers every optimistic tick on this list.
+	openUIDs := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if !item.Done {
+			openUIDs[item.UID] = struct{}{}
+		}
+	}
+	// Drop optimistic ticks whose UID disappeared from the open list, keeping sibling pending ticks.
 	for k := range c.Extras.ticked {
 		if k.entityID == entityID {
-			delete(c.Extras.ticked, k)
+			if _, stillOpen := openUIDs[k.uid]; !stillOpen {
+				delete(c.Extras.ticked, k)
+			}
 		}
 	}
 	c.Extras.items[entityID] = items
+	c.noteTodoUpdated(entityID, openUIDs)
 	c.refreshEntities([]string{entityID})
 }
 
@@ -122,7 +131,7 @@ func (c *Controller) applyAlbumArt(entityID, url string, imgBytes []byte) {
 	c.refreshEntities([]string{entityID})
 }
 
-func (c *Controller) buildMedia(card *dashboard.MediaCard) MediaView {
+func (c *Controller) buildMedia(page, section, cardIdx int, card *dashboard.MediaCard) MediaView {
 	st := c.entityInfo(card.EntityID)
 	pb := look.Playback(st, c.nowSec())
 	pic, hasPic := c.picture(card.EntityID)
@@ -145,6 +154,9 @@ func (c *Controller) buildMedia(card *dashboard.MediaCard) MediaView {
 		mv.Art = cached.shaped
 		mv.Tint = cached.tint
 	}
+	mv.PrevAction = c.cardSubActionState(page, section, cardIdx, "media_previous_track")
+	mv.PlayAction = c.cardSubActionState(page, section, cardIdx, "media_play_pause")
+	mv.NextAction = c.cardSubActionState(page, section, cardIdx, "media_next_track")
 	return mv
 }
 
@@ -262,6 +274,7 @@ func (c *Controller) buildTodo(card *dashboard.TodoCard) TodoView {
 			Due:     due,
 			Late:    late,
 			Ticked:  ticked,
+			Action:  c.todoActionState(card.EntityID, item.UID),
 		})
 	}
 	title := "To-do"
@@ -286,7 +299,9 @@ func (c *Controller) cardAction(page, section, card int, name, value string) {
 	}
 	switch {
 	case found.Kind == dashboard.CardMedia && found.Media != nil && name == "media":
-		c.send(ha.Command{
+		expectState := value == "media_play_pause"
+		key := actionKey{scope: scopeCard, page: page, section: section, card: card, sub: value}
+		c.dispatchAction(key, found.Media.EntityID, -1, expectState, expectState, ha.Command{
 			Kind:     ha.CommandCall,
 			EntityID: found.Media.EntityID,
 			Service:  value,
@@ -332,13 +347,23 @@ func (c *Controller) cardAction(page, section, card int, name, value string) {
 		if _, already := c.Extras.ticked[key]; already {
 			return
 		}
+		actKey := actionKey{scope: scopeTodoItem, entityID: todo.EntityID, sub: value}
+		now := c.localNow()
+		id, ok, _ := c.startAction(actKey, todo.EntityID, -1, true, true, now)
+		if !ok {
+			return
+		}
 		c.Extras.ticked[key] = c.nowSec()
-		c.send(ha.Command{
+		if !c.send(ha.Command{
 			Kind:     ha.CommandCall,
+			ActionID: id,
 			EntityID: todo.EntityID,
 			Service:  "update_item",
 			Data:     map[string]any{"item": value, "status": "completed"},
-		})
+		}) {
+			c.failAction(id, "Failed", now)
+			return
+		}
 		c.refreshEntities([]string{todo.EntityID})
 	}
 }

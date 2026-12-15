@@ -398,3 +398,11 @@ func (p *Panel) CapturePNG() ([]byte, error) {
 	}
 	return EncodeRGBPNG(p.width, p.height, rgb)
 }
+
+func (p *Panel) runningAnims() uint32 {
+	return uint32(C.hapanel_ui_running_anims())
+}
+
+func (p *Panel) stepOnce() uint32 {
+	return uint32(C.hapanel_ui_step())
+}

@@ -13,6 +13,7 @@ static struct {
 
     lv_obj_t *title_lbl;
     lv_obj_t *dots_row;
+    int dots_count;
     lv_obj_t *status_pill;
     lv_obj_t *status_lbl;
     lv_obj_t *fallback_msg_box;
@@ -39,6 +40,13 @@ static struct {
     bool resting;
     lv_timer_t *motion_timer;
 } g_app;
+
+static const lv_style_prop_t g_dot_trans_props[] = {
+    LV_STYLE_WIDTH,
+    LV_STYLE_BG_COLOR,
+    0,
+};
+static lv_style_transition_dsc_t g_dot_trans;
 
 static void update_motion_timer(void) {
     if (!g_app.motion_timer) {
@@ -81,16 +89,38 @@ static void update_strip(void) {
         ui_set_label_text(g_app.title_lbl, "");
     }
 
-    lv_obj_clean(g_app.dots_row);
     int32_t dh = ui_S(sc, 8.0f);
-    for (int i = 0; i < total; i++) {
-        bool active = (i == g_app.current_page);
-        lv_obj_t *dot = lv_obj_create(g_app.dots_row);
-        lv_obj_remove_style_all(dot);
-        lv_obj_set_size(dot, active ? ui_S(sc, 24.0f) : dh, dh);
-        lv_obj_set_style_radius(dot, dh / 2, 0);
-        lv_obj_set_style_bg_color(dot, ui_color(active ? UI_COL_BRIGHT : UI_COL_DOT), 0);
-        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    if (total != g_app.dots_count) {
+        lv_obj_clean(g_app.dots_row);
+        int32_t active_w = ui_S(sc, 24.0f);
+        for (int i = 0; i < total; i++) {
+            bool active = (i == g_app.current_page);
+            lv_obj_t *dot = lv_obj_create(g_app.dots_row);
+            lv_obj_remove_style_all(dot);
+            lv_obj_set_height(dot, dh);
+            lv_obj_set_style_width(dot, dh, 0);
+            lv_obj_set_style_width(dot, active_w, LV_STATE_CHECKED);
+            lv_obj_set_style_radius(dot, dh / 2, 0);
+            lv_obj_set_style_bg_color(dot, ui_color(UI_COL_DOT), 0);
+            lv_obj_set_style_bg_color(dot, ui_color(UI_COL_BRIGHT), LV_STATE_CHECKED);
+            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+            if (active) {
+                lv_obj_add_state(dot, LV_STATE_CHECKED);
+            }
+            lv_obj_set_style_transition(dot, &g_dot_trans, 0);
+        }
+        g_app.dots_count = total;
+    } else {
+        for (int i = 0; i < total; i++) {
+            lv_obj_t *dot = lv_obj_get_child(g_app.dots_row, i);
+            if (!dot) {
+                continue;
+            }
+            bool active = (i == g_app.current_page);
+            if (lv_obj_has_state(dot, LV_STATE_CHECKED) != active) {
+                lv_obj_set_state(dot, LV_STATE_CHECKED, active);
+            }
+        }
     }
 }
 
@@ -231,9 +261,12 @@ int hapanel_ui_init(int width, int height, float scale,
     for (lv_indev_t *indev = lv_indev_get_next(NULL); indev; indev = lv_indev_get_next(indev)) {
         if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
             lv_indev_set_scroll_limit(indev, (uint8_t)scroll_limit);
-            lv_indev_set_scroll_throw(indev, 4);
+            lv_indev_set_scroll_throw(indev, 6);
         }
     }
+
+    lv_style_transition_dsc_init(&g_dot_trans, g_dot_trans_props,
+                                 lv_anim_path_ease_out, 160, 0, NULL);
 
     const ui_fonts_t *f = ui_fonts();
     int32_t strip_h = ui_S(sc, UI_STRIP_LOGICAL);
@@ -259,6 +292,7 @@ int hapanel_ui_init(int width, int height, float scale,
     lv_obj_set_scroll_snap_x(g_app.pager, LV_SCROLL_SNAP_START);
     lv_obj_set_scrollbar_mode(g_app.pager, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_scroll_one(g_app.pager, true);
+    lv_obj_set_style_anim_duration(g_app.pager, 220, 0);
     lv_obj_add_event_cb(g_app.pager, pager_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
 
     g_app.title_lbl = ui_make_label(g_app.scr, "", f->body_sb, UI_COL_MUTED);
@@ -507,6 +541,10 @@ void hapanel_ui_set_motion(bool lively, bool resting) {
 
 uint32_t hapanel_ui_step(void) {
     return g_app.initialized ? lv_timer_handler() : 1000u;
+}
+
+uint32_t hapanel_ui_running_anims(void) {
+    return g_app.initialized ? (uint32_t)lv_anim_count_running() : 0u;
 }
 
 int hapanel_ui_wait(int timeout_ms) {

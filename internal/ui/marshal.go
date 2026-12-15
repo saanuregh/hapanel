@@ -122,6 +122,8 @@ func marshalTile(a *cArena, t view.TileView) C.ui_tile_t {
 		vertical:    C.bool(t.Vertical),
 		graph:       marshalCurve(a, t.Graph),
 		has_graph:   C.bool(t.HasGraph),
+		action:      C.ui_action_state_t(t.Action),
+		action_msg:  a.str(t.ActionMsg),
 	}
 }
 
@@ -224,6 +226,7 @@ func marshalTodo(a *cArena, td view.TodoView) C.ui_todo_t {
 			due:     a.str(it.Due),
 			late:    C.bool(it.Late),
 			ticked:  C.bool(it.Ticked),
+			action:  C.ui_action_state_t(it.Action),
 		}
 	}
 	return C.ui_todo_t{
@@ -278,20 +281,23 @@ func marshalCard(a *cArena, c view.CardView) C.ui_card_t {
 		}
 	case view.CardMedia:
 		out.media = C.ui_media_t{
-			name:       a.str(c.Media.Name),
-			title:      a.str(c.Media.Title),
-			artist:     a.str(c.Media.Artist),
-			active:     C.bool(c.Media.Active),
-			playing:    C.bool(c.Media.Playing),
-			state:      a.str(c.Media.State),
-			has_art:    C.bool(c.Media.HasArt),
-			art_gen:    C.uint64_t(c.Media.ArtGen),
-			art_width:  C.int32_t(c.Media.Art.Width),
-			art_height: C.int32_t(c.Media.Art.Height),
-			art_bgra:   a.bytes(c.Media.Art.BGRA),
-			art_len:    C.int32_t(len(c.Media.Art.BGRA)),
-			tint:       C.ui_rgb_t(c.Media.Tint),
-			position:   C.float(c.Media.Position),
+			name:        a.str(c.Media.Name),
+			title:       a.str(c.Media.Title),
+			artist:      a.str(c.Media.Artist),
+			active:      C.bool(c.Media.Active),
+			playing:     C.bool(c.Media.Playing),
+			state:       a.str(c.Media.State),
+			has_art:     C.bool(c.Media.HasArt),
+			art_gen:     C.uint64_t(c.Media.ArtGen),
+			art_width:   C.int32_t(c.Media.Art.Width),
+			art_height:  C.int32_t(c.Media.Art.Height),
+			art_bgra:    a.bytes(c.Media.Art.BGRA),
+			art_len:     C.int32_t(len(c.Media.Art.BGRA)),
+			tint:        C.ui_rgb_t(c.Media.Tint),
+			position:    C.float(c.Media.Position),
+			prev_action: C.ui_action_state_t(c.Media.PrevAction),
+			play_action: C.ui_action_state_t(c.Media.PlayAction),
+			next_action: C.ui_action_state_t(c.Media.NextAction),
 		}
 	case view.CardCalendar:
 		out.calendar = marshalCalendar(a, c.Calendar)
@@ -404,6 +410,13 @@ func marshalSheet(a *cArena, s view.SheetView) C.ui_sheet_t {
 		swatch:           C.int32_t(s.Swatch),
 		swatches:         cSwatches,
 		swatch_count:     C.int32_t(len(s.Swatches)),
+		power_action:     C.ui_action_state_t(s.PowerAction),
+		level_action:     C.ui_action_state_t(s.LevelAction),
+		preset_action:    C.ui_action_state_t(s.PresetAction),
+		swatch_action:    C.ui_action_state_t(s.SwatchAction),
+		preset_target:    C.int32_t(s.PresetTarget),
+		swatch_target:    C.int32_t(s.SwatchTarget),
+		action_error:     a.str(s.ActionError),
 		graph:            marshalCurve(a, s.Graph),
 		has_graph:        C.bool(s.HasGraph),
 		graph_high:       a.str(s.GraphHigh),

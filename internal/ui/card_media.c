@@ -1,5 +1,6 @@
 #include "ui_internal.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,7 +23,15 @@ typedef struct {
     lv_obj_t *content;
     lv_obj_t *title_lbl;
     lv_obj_t *artist_lbl;
+    lv_obj_t *prev_btn;
+    lv_obj_t *play_btn;
+    lv_obj_t *next_btn;
+    lv_obj_t *prev_ico;
     lv_obj_t *play_ico;
+    lv_obj_t *next_ico;
+    lv_obj_t *prev_spin;
+    lv_obj_t *play_spin;
+    lv_obj_t *next_spin;
     lv_obj_t *prog_track;
     lv_obj_t *prog_fill;
 
@@ -69,10 +78,15 @@ static void media_next_cb(lv_event_t *e) {
 }
 
 static lv_obj_t *make_ctrl_btn(lv_obj_t *parent, const char *glyph, const lv_font_t *font,
-                               lv_event_cb_t cb, media_ctx_t *ctx, lv_obj_t **out_lbl) {
+                               lv_event_cb_t cb, media_ctx_t *ctx,
+                               lv_obj_t **out_lbl, lv_obj_t **out_spin) {
     float sc = ui_scale();
     int32_t bw = ui_S(sc, 48.0f);
     int32_t bh = ui_S(sc, 44.0f);
+    int32_t stroke = ui_S(sc, 2.5f);
+    if (stroke < 2) {
+        stroke = 2;
+    }
 
     lv_obj_t *btn = lv_obj_create(parent);
     lv_obj_remove_style_all(btn);
@@ -87,10 +101,53 @@ static lv_obj_t *make_ctrl_btn(lv_obj_t *parent, const char *glyph, const lv_fon
 
     lv_obj_t *ico = ui_make_label(btn, glyph, font, UI_COL_TEXT);
     lv_obj_center(ico);
+    lv_obj_t *spin = ui_spinner_create(btn, ui_S(sc, 22.0f), stroke);
+    lv_obj_center(spin);
     if (out_lbl) {
         *out_lbl = ico;
     }
+    if (out_spin) {
+        *out_spin = spin;
+    }
     return btn;
+}
+
+static void apply_media_btn(lv_obj_t *btn, lv_obj_t *ico, lv_obj_t *spin,
+                            const char *rest_glyph, ui_action_state_t action) {
+    if (!btn || !ico || !spin) {
+        return;
+    }
+    int32_t bw = ui_hairline_w(ui_scale());
+    switch (action) {
+    case UI_ACTION_BUSY:
+        lv_obj_set_hidden(ico, true);
+        ui_spinner_set_active(spin, true, UI_COL_TEXT);
+        lv_obj_set_style_bg_color(btn, ui_color(UI_COL_BRIGHT), 0);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(btn, 0, 0);
+        break;
+    case UI_ACTION_ERROR:
+        ui_spinner_set_active(spin, false, UI_COL_TEXT);
+        lv_obj_set_hidden(ico, false);
+        ui_set_label_text(ico, UI_MDI_ERROR);
+        lv_obj_set_style_text_color(ico, ui_color(UI_COL_BAD), 0);
+        lv_obj_set_style_bg_color(btn, ui_color(UI_COL_BAD), 0);
+        lv_obj_set_style_bg_opa(btn, 0x30, 0);
+        lv_obj_set_style_border_width(btn, bw, 0);
+        lv_obj_set_style_border_color(btn, ui_color(UI_COL_BAD), 0);
+        lv_obj_set_style_border_opa(btn, UI_OPA_ERR_BDR, 0);
+        break;
+    case UI_ACTION_NONE:
+    default:
+        ui_spinner_set_active(spin, false, UI_COL_TEXT);
+        lv_obj_set_hidden(ico, false);
+        ui_set_label_text(ico, rest_glyph);
+        lv_obj_set_style_text_color(ico, ui_color(UI_COL_TEXT), 0);
+        lv_obj_set_style_bg_color(btn, ui_color(UI_COL_BRIGHT), 0);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(btn, 0, 0);
+        break;
+    }
 }
 
 static void media_sync_art(media_ctx_t *ctx, const ui_media_t *m) {
@@ -226,9 +283,12 @@ lv_obj_t *ui_card_media_create(lv_obj_t *parent, int page, int section, int card
     lv_obj_set_flex_align(ctrl_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     ui_set_scrollable(ctrl_row, false);
 
-    make_ctrl_btn(ctrl_row, MDI_PREV, f->ico_28, media_prev_cb, ctx, NULL);
-    make_ctrl_btn(ctrl_row, MDI_PLAY, ui_font_icon(34.0f), media_play_cb, ctx, &ctx->play_ico);
-    make_ctrl_btn(ctrl_row, MDI_NEXT, f->ico_28, media_next_cb, ctx, NULL);
+    ctx->prev_btn = make_ctrl_btn(ctrl_row, MDI_PREV, f->ico_28, media_prev_cb, ctx,
+                                  &ctx->prev_ico, &ctx->prev_spin);
+    ctx->play_btn = make_ctrl_btn(ctrl_row, MDI_PLAY, ui_font_icon(34.0f), media_play_cb, ctx,
+                                  &ctx->play_ico, &ctx->play_spin);
+    ctx->next_btn = make_ctrl_btn(ctrl_row, MDI_NEXT, f->ico_28, media_next_cb, ctx,
+                                  &ctx->next_ico, &ctx->next_spin);
 
     int32_t bar_h = ui_S(sc, 4.0f);
     if (bar_h < 2) {
@@ -273,6 +333,9 @@ void ui_card_media_update(lv_obj_t *obj, const ui_media_t *m) {
     int32_t card_h = ui_S(sc, 124.0f);
 
     if (!m->active) {
+        ui_spinner_set_active(ctx->prev_spin, false, UI_COL_TEXT);
+        ui_spinner_set_active(ctx->play_spin, false, UI_COL_TEXT);
+        ui_spinner_set_active(ctx->next_spin, false, UI_COL_TEXT);
         lv_obj_set_hidden(obj, true);
         lv_obj_set_height(obj, 0);
         return;
@@ -293,7 +356,10 @@ void ui_card_media_update(lv_obj_t *obj, const ui_media_t *m) {
 
     ui_set_label_text(ctx->title_lbl, m->title);
     ui_set_label_text(ctx->artist_lbl, m->artist);
-    ui_set_label_text(ctx->play_ico, m->playing ? MDI_PAUSE : MDI_PLAY);
+    apply_media_btn(ctx->prev_btn, ctx->prev_ico, ctx->prev_spin, MDI_PREV, m->prev_action);
+    apply_media_btn(ctx->play_btn, ctx->play_ico, ctx->play_spin,
+                    m->playing ? MDI_PAUSE : MDI_PLAY, m->play_action);
+    apply_media_btn(ctx->next_btn, ctx->next_ico, ctx->next_spin, MDI_NEXT, m->next_action);
 
     if (m->position >= 0.0f) {
         float pos = m->position;

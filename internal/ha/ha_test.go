@@ -640,3 +640,250 @@ func TestTodosCalendarsAndAlbumArtDedupAndRetry(t *testing.T) {
 	cmds <- Command{Kind: CommandCall, EntityID: "todo.chores", Service: "update_item", Data: M{"item": "1", "status": "completed"}}
 	peer.expect(M{"id": 7, "type": "call_service", "domain": "todo", "service": "update_item", "target": M{"entity_id": "todo.chores"}, "service_data": M{"item": "1", "status": "completed"}})
 }
+
+func TestSessionActionResults(t *testing.T) {
+	entities := NewEntities()
+	var gen uint64
+	s := newSession(testToken, "panel", entities, &gen)
+
+	var got []Update
+	collect := func(u Update) { got = append(got, u) }
+	takeResults := func() []Update {
+		var out []Update
+		for _, u := range got {
+			if u.Kind == UpdateActionResult {
+				out = append(out, u)
+			}
+		}
+		got = got[:0]
+		return out
+	}
+
+	// Unauthenticated commands fail immediately when tracked and emit nothing when untracked.
+	s.command(Command{Kind: CommandTap, Generation: 1, Card: 0, ActionID: 1}, collect)
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{}, ActionID: 2}, collect)
+	s.command(Command{Kind: CommandTap, Generation: 1, Card: 0}, collect)
+	if res := takeResults(); !reflect.DeepEqual(res, []Update{
+		{Kind: UpdateActionResult, ActionID: 1, ActionOK: false, ActionErr: "Offline"},
+		{Kind: UpdateActionResult, ActionID: 2, ActionOK: false, ActionErr: "Offline"},
+	}) {
+		t.Fatalf("unauthenticated action results = %+v", res)
+	}
+	if len(s.outbox) != 0 {
+		t.Fatalf("expected empty outbox before auth, got %+v", s.outbox)
+	}
+
+	// Authenticate and load a layout covering toggle, call, none, more-info, and non-tile cards.
+	s.handle(M{"type": "auth_ok"}, collect)
+	cfgID := s.configRequest
+	cfg := M{"views": A{M{"cards": A{
+		M{"type": "tile", "entity": "light.desk"},
+		M{"type": "tile", "entity": "script.movie", "tap_action": M{
+			"action": "perform-action", "perform_action": "scene.turn_on",
+			"target": M{"entity_id": "scene.movie"}, "data": M{"transition": 2},
+		}},
+		M{"type": "tile", "entity": "sensor.temp", "tap_action": M{"action": "none"}},
+		M{"type": "tile", "entity": "light.lamp", "tap_action": M{"action": "more-info"}},
+		M{"type": "media-control", "entity": "media_player.den"},
+	}}}}
+	s.handle(M{"id": cfgID, "type": "result", "success": true, "result": cfg}, collect)
+	s.outbox = nil
+	got = nil
+
+	lastOutID := func() uint64 {
+		t.Helper()
+		if len(s.outbox) == 0 {
+			t.Fatal("expected outbox message")
+		}
+		id, ok := asUint64(s.outbox[len(s.outbox)-1]["id"])
+		if !ok {
+			t.Fatalf("missing outbox id in %+v", s.outbox[len(s.outbox)-1])
+		}
+		return id
+	}
+
+	// Tracked taps: toggle succeeds, custom call fails with HA error text.
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0, ActionID: 10}, collect)
+	id10 := lastOutID()
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 1, ActionID: 11}, collect)
+	id11 := lastOutID()
+
+	s.handle(M{"id": id10, "type": "result", "success": true, "result": nil}, collect)
+	s.handle(M{"id": id11, "type": "result", "success": false, "error": M{"code": "home_assistant_error", "message": "Scene missing"}}, collect)
+	if res := takeResults(); !reflect.DeepEqual(res, []Update{
+		{Kind: UpdateActionResult, ActionID: 10, ActionOK: true, ActionErr: ""},
+		{Kind: UpdateActionResult, ActionID: 11, ActionOK: false, ActionErr: "home_assistant_error (Scene missing)"},
+	}) {
+		t.Fatalf("tap action results = %+v", res)
+	}
+
+	// Stale generation, out-of-bounds, non-tile, none, and more-info taps fail immediately as Unavailable.
+	s.command(Command{Kind: CommandTap, Generation: gen + 1, Card: 0, ActionID: 12}, collect)
+	s.command(Command{Kind: CommandTap, Generation: gen, Page: 1, Card: 0, ActionID: 13}, collect)
+	s.command(Command{Kind: CommandTap, Generation: gen, Section: 1, Card: 0, ActionID: 14}, collect)
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 9, ActionID: 15}, collect)
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 4, ActionID: 16}, collect)
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 2, ActionID: 17}, collect)
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 3, ActionID: 18}, collect)
+	if res := takeResults(); !reflect.DeepEqual(res, []Update{
+		{Kind: UpdateActionResult, ActionID: 12, ActionOK: false, ActionErr: "Unavailable"},
+		{Kind: UpdateActionResult, ActionID: 13, ActionOK: false, ActionErr: "Unavailable"},
+		{Kind: UpdateActionResult, ActionID: 14, ActionOK: false, ActionErr: "Unavailable"},
+		{Kind: UpdateActionResult, ActionID: 15, ActionOK: false, ActionErr: "Unavailable"},
+		{Kind: UpdateActionResult, ActionID: 16, ActionOK: false, ActionErr: "Unavailable"},
+		{Kind: UpdateActionResult, ActionID: 17, ActionOK: false, ActionErr: "Unavailable"},
+		{Kind: UpdateActionResult, ActionID: 18, ActionOK: false, ActionErr: "Unavailable"},
+	}) {
+		t.Fatalf("unavailable tap results = %+v", res)
+	}
+
+	// Tracked CommandCall: allowed succeeds/fails; disallowed service/data/entity fails as Refused.
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{"brightness_pct": 50}, ActionID: 20}, collect)
+	id20 := lastOutID()
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_off", Data: M{}, ActionID: 21}, collect)
+	id21 := lastOutID()
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "lock", Data: M{}, ActionID: 22}, collect)
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{"entity_id": "light.other"}, ActionID: 23}, collect)
+	s.command(Command{Kind: CommandCall, EntityID: "light.attic", Service: "turn_on", Data: M{}, ActionID: 24}, collect)
+
+	s.handle(M{"id": id20, "type": "result", "success": true, "result": nil}, collect)
+	s.handle(M{"id": id21, "type": "result", "success": false}, collect)
+	if res := takeResults(); !reflect.DeepEqual(res, []Update{
+		{Kind: UpdateActionResult, ActionID: 22, ActionOK: false, ActionErr: "Refused"},
+		{Kind: UpdateActionResult, ActionID: 23, ActionOK: false, ActionErr: "Refused"},
+		{Kind: UpdateActionResult, ActionID: 24, ActionOK: false, ActionErr: "Refused"},
+		{Kind: UpdateActionResult, ActionID: 20, ActionOK: true, ActionErr: ""},
+		{Kind: UpdateActionResult, ActionID: 21, ActionOK: false, ActionErr: "no code (no message)"},
+	}) {
+		t.Fatalf("call action results = %+v", res)
+	}
+
+	// Out-of-order resolution exercises swapRemove across multiple pending actions.
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0, ActionID: 30}, collect)
+	id30 := lastOutID()
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0, ActionID: 31}, collect)
+	id31 := lastOutID()
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0, ActionID: 32}, collect)
+	id32 := lastOutID()
+
+	s.handle(M{"id": id31, "type": "result", "success": true}, collect)
+	s.handle(M{"id": id30, "type": "result", "success": false, "error": M{"code": "failed", "message": "boom"}}, collect)
+	s.handle(M{"id": id32, "type": "result", "success": true}, collect)
+	if res := takeResults(); !reflect.DeepEqual(res, []Update{
+		{Kind: UpdateActionResult, ActionID: 31, ActionOK: true, ActionErr: ""},
+		{Kind: UpdateActionResult, ActionID: 30, ActionOK: false, ActionErr: "failed (boom)"},
+		{Kind: UpdateActionResult, ActionID: 32, ActionOK: true, ActionErr: ""},
+	}) {
+		t.Fatalf("out-of-order results = %+v", res)
+	}
+
+	// Untracked commands (ActionID == 0) emit zero UpdateActionResult updates.
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0}, collect)
+	uID1 := lastOutID()
+	s.command(Command{Kind: CommandTap, Generation: gen + 1, Card: 0}, collect)
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "lock", Data: M{}}, collect)
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{}}, collect)
+	uID2 := lastOutID()
+	s.handle(M{"id": uID1, "type": "result", "success": true}, collect)
+	s.handle(M{"id": uID2, "type": "result", "success": false, "error": M{"code": "err", "message": "nope"}}, collect)
+	if res := takeResults(); len(res) != 0 {
+		t.Fatalf("expected zero UpdateActionResult for untracked commands, got %+v", res)
+	}
+
+	// failPendingActions flushes and clears all pending actions.
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0, ActionID: 40}, collect)
+	s.command(Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{}, ActionID: 41}, collect)
+	s.failPendingActions("socket closed", collect)
+	s.failPendingActions("second call", collect)
+	if res := takeResults(); !reflect.DeepEqual(res, []Update{
+		{Kind: UpdateActionResult, ActionID: 40, ActionOK: false, ActionErr: "socket closed"},
+		{Kind: UpdateActionResult, ActionID: 41, ActionOK: false, ActionErr: "socket closed"},
+	}) {
+		t.Fatalf("failPendingActions results = %+v", res)
+	}
+	s.command(Command{Kind: CommandTap, Generation: gen, Card: 0, ActionID: 42}, collect)
+	s.failPendingActions("", nil)
+	if len(s.pendingActions) != 0 {
+		t.Fatalf("expected pendingActions cleared after nil updates, got %+v", s.pendingActions)
+	}
+}
+
+func TestClientOfflineAndDisconnectFailActions(t *testing.T) {
+	fake := newFakeHA(t, nil)
+	timing := Timing{
+		PingEvery:    10 * time.Second,
+		PongTimeout:  2 * time.Second,
+		BackoffStart: 250 * time.Millisecond,
+		BackoffMax:   500 * time.Millisecond,
+		HistoryEvery: 10 * time.Minute,
+	}
+	cmds, updates, done := startClient(t, fake.wsURL, "panel", timing)
+
+	// 1. In-flight actions fail immediately when the socket drops.
+	peer1 := fake.nextPeer()
+	peer1.handshake("panel", configA(), []string{"light.desk", "script.movie", "sensor.temp"})
+	expectStart(t, updates)
+
+	cmds <- Command{Kind: CommandTap, Generation: 1, Card: 0, ActionID: 101}
+	cmds <- Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{"brightness_pct": 50}, ActionID: 102}
+	cmds <- Command{Kind: CommandTap, Generation: 1, Card: 0}
+	peer1.expect(M{"id": 4, "type": "call_service", "domain": "homeassistant", "service": "toggle", "target": M{"entity_id": "light.desk"}})
+	peer1.expect(M{"id": 5, "type": "call_service", "domain": "light", "service": "turn_on", "target": M{"entity_id": "light.desk"}, "service_data": M{"brightness_pct": 50}})
+	peer1.expect(M{"id": 6, "type": "call_service", "domain": "homeassistant", "service": "toggle", "target": M{"entity_id": "light.desk"}})
+
+	peer1.close()
+
+	u1, u2, u3 := nextUpdate(t, updates), nextUpdate(t, updates), nextUpdate(t, updates)
+	if u1.Kind != UpdateActionResult || u1.ActionID != 101 || u1.ActionOK || u1.ActionErr != "Disconnected" {
+		t.Fatalf("expected Disconnected failure for action 101, got %+v", u1)
+	}
+	if u2.Kind != UpdateActionResult || u2.ActionID != 102 || u2.ActionOK || u2.ActionErr != "Disconnected" {
+		t.Fatalf("expected Disconnected failure for action 102, got %+v", u2)
+	}
+	if u3.Kind != UpdateConnection || u3.Connection.Kind != ConnectionRetrying {
+		t.Fatalf("expected ConnectionRetrying after disconnect failures, got %+v", u3)
+	}
+
+	// 2. Commands arriving during waitBackoff fail immediately with Offline (untracked emits nothing).
+	cmds <- Command{Kind: CommandTap, Generation: 1, Card: 0, ActionID: 201}
+	cmds <- Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{}, ActionID: 202}
+	cmds <- Command{Kind: CommandTap, Generation: 1, Card: 0}
+
+	b1, b2 := nextUpdate(t, updates), nextUpdate(t, updates)
+	if !reflect.DeepEqual(b1, Update{Kind: UpdateActionResult, ActionID: 201, ActionOK: false, ActionErr: "Offline"}) ||
+		!reflect.DeepEqual(b2, Update{Kind: UpdateActionResult, ActionID: 202, ActionOK: false, ActionErr: "Offline"}) {
+		t.Fatalf("expected Offline during waitBackoff, got %+v / %+v", b1, b2)
+	}
+
+	// 3. Pre-auth command on the reconnected socket fails immediately with Offline.
+	peer2 := fake.nextPeer()
+	defer peer2.close()
+	if u := nextUpdate(t, updates); u.Kind != UpdateConnection || u.Connection.Kind != ConnectionConnecting {
+		t.Fatalf("expected ConnectionConnecting, got %+v", u)
+	}
+	cmds <- Command{Kind: CommandCall, EntityID: "light.desk", Service: "turn_on", Data: M{}, ActionID: 250}
+	if u := nextUpdate(t, updates); !reflect.DeepEqual(u, Update{Kind: UpdateActionResult, ActionID: 250, ActionOK: false, ActionErr: "Offline"}) {
+		t.Fatalf("expected Offline before auth_ok, got %+v", u)
+	}
+
+	peer2.handshake("panel", configA(), []string{"light.desk", "script.movie", "sensor.temp"})
+	if uConn, uLayout := nextUpdate(t, updates), nextUpdate(t, updates); uConn.Kind != UpdateConnection || uConn.Connection.Kind != ConnectionConnected || uLayout.Kind != UpdateLayout {
+		t.Fatalf("expected Connected + Layout after reconnect, got %+v / %+v", uConn, uLayout)
+	}
+
+	// 4. Normal success round-trip, then closing cmds fails an in-flight action before Run exits.
+	cmds <- Command{Kind: CommandTap, Generation: 2, Card: 0, ActionID: 301}
+	peer2.expect(M{"id": 4, "type": "call_service", "domain": "homeassistant", "service": "toggle", "target": M{"entity_id": "light.desk"}})
+	peer2.result(4, nil)
+	if u := nextUpdate(t, updates); !reflect.DeepEqual(u, Update{Kind: UpdateActionResult, ActionID: 301, ActionOK: true, ActionErr: ""}) {
+		t.Fatalf("expected success for action 301, got %+v", u)
+	}
+
+	cmds <- Command{Kind: CommandTap, Generation: 2, Card: 0, ActionID: 302}
+	peer2.expect(M{"id": 5, "type": "call_service", "domain": "homeassistant", "service": "toggle", "target": M{"entity_id": "light.desk"}})
+	close(cmds)
+	if u := nextUpdate(t, updates); u.Kind != UpdateActionResult || u.ActionID != 302 || u.ActionOK || u.ActionErr != "Disconnected" {
+		t.Fatalf("expected Disconnected failure for action 302 on cmds close, got %+v", u)
+	}
+	waitDone(t, done, "cmds closed")
+}

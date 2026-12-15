@@ -75,6 +75,7 @@ func (c *Controller) showSheet() {
 			c.OpenSheet.hasHistory,
 			now,
 		)
+		c.applySheetActions(eid, &data)
 	case targetWeather:
 		card := c.cardAt(c.OpenSheet.target.page, c.OpenSheet.target.section, c.OpenSheet.target.card)
 		if card == nil || card.Kind != dashboard.CardWeather || card.Weather == nil {
@@ -101,12 +102,17 @@ func (c *Controller) sheetEntityID() (string, bool) {
 	return c.OpenSheet.target.entityID, true
 }
 
-func (c *Controller) sheetCall(service string, data map[string]any) {
+func (c *Controller) sheetToggle() {
+	c.sheetCall(scopeSheetPower, -1, true, true, "toggle", map[string]any{})
+}
+
+func (c *Controller) sheetCall(scope actionScope, index int, expectStateChange, blockWhileActive bool, service string, data map[string]any) {
 	eid, ok := c.sheetEntityID()
 	if !ok {
 		return
 	}
-	c.send(ha.Command{
+	key := actionKey{scope: scope, entityID: eid}
+	c.dispatchAction(key, eid, index, expectStateChange, blockWhileActive, ha.Command{
 		Kind:     ha.CommandCall,
 		EntityID: eid,
 		Service:  service,
@@ -122,14 +128,14 @@ func (c *Controller) sheetLevel(level float32) {
 	clamped := min(max(float64(level), 0.0), 1.0)
 	percent := int(math.Round(clamped * 100.0))
 	if percent == 0 {
-		c.sheetCall("turn_off", map[string]any{})
+		c.sheetCall(scopeSheetLevel, -1, false, false, "turn_off", map[string]any{})
 		return
 	}
 	switch ha.Domain(eid) {
 	case "light":
-		c.sheetCall("turn_on", map[string]any{"brightness_pct": percent})
+		c.sheetCall(scopeSheetLevel, -1, false, false, "turn_on", map[string]any{"brightness_pct": percent})
 	case "fan":
-		c.sheetCall("set_percentage", map[string]any{"percentage": percent})
+		c.sheetCall(scopeSheetLevel, -1, false, false, "set_percentage", map[string]any{"percentage": percent})
 	}
 }
 
@@ -158,7 +164,7 @@ func (c *Controller) sheetPreset(index int) {
 		}
 	}
 	if preset != "" {
-		c.sheetCall("set_preset_mode", map[string]any{"preset_mode": preset})
+		c.sheetCall(scopeSheetPreset, index, false, false, "set_preset_mode", map[string]any{"preset_mode": preset})
 	}
 }
 
@@ -167,5 +173,5 @@ func (c *Controller) sheetSwatch(index int) {
 		return
 	}
 	data := maps.Clone(c.OpenSheet.swatches[index].Data)
-	c.sheetCall("turn_on", data)
+	c.sheetCall(scopeSheetSwatch, index, false, false, "turn_on", data)
 }

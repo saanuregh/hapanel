@@ -1,7 +1,6 @@
 package look
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -51,36 +50,52 @@ type Segment struct {
 	Color    RGB
 }
 
+// ActionState reports the visual feedback state of an in-flight or failed user action.
+type ActionState uint8
+
+const (
+	ActionNone ActionState = iota
+	ActionBusy
+	ActionError
+)
+
 // SheetData holds the complete presentation state for an entity or weather detail sheet.
 type SheetData struct {
-	Kind       SheetKind
-	Name       string
-	Icon       string
-	Accent     RGB
-	Value      string
-	Unit       string
-	Since      string
-	On         bool
-	Available  bool
-	CanToggle  bool
-	Level      float32
-	LevelLabel string
-	LevelSteps int
-	Loading    bool
-	Preset     int
-	Presets    []string
-	Swatch     int
-	Swatches   []RGB
-	Graph      graph.Curve
-	HasGraph   bool
-	GraphHigh  string
-	GraphLow   string
-	GraphTimes []GraphLabel
-	Timeline   []Segment
-	Details    []StatRow
-	Weather    WeatherData
-	Hourly     []HourView
-	Daily      []DayView
+	Kind         SheetKind
+	Name         string
+	Icon         string
+	Accent       RGB
+	Value        string
+	Unit         string
+	Since        string
+	On           bool
+	Available    bool
+	CanToggle    bool
+	Level        float32
+	LevelLabel   string
+	LevelSteps   int
+	Loading      bool
+	Preset       int
+	Presets      []string
+	Swatch       int
+	Swatches     []RGB
+	PowerAction  ActionState
+	LevelAction  ActionState
+	PresetAction ActionState
+	SwatchAction ActionState
+	PresetTarget int
+	SwatchTarget int
+	ActionError  string
+	Graph        graph.Curve
+	HasGraph     bool
+	GraphHigh    string
+	GraphLow     string
+	GraphTimes   []GraphLabel
+	Timeline     []Segment
+	Details      []StatRow
+	Weather      WeatherData
+	Hourly       []HourView
+	Daily        []DayView
 }
 
 // CanToggle reports whether the detail sheet shows an on/off toggle for entityID.
@@ -447,22 +462,24 @@ func BuildEntitySheet(
 	lvl, _ := Level(entityID, state)
 
 	data := SheetData{
-		Kind:       kind,
-		Name:       Name(entityID, configuredName, state),
-		Icon:       icons.ForEntity(entityID, "", stateStr, attrIcon, devClass),
-		Accent:     accent,
-		Value:      val,
-		Unit:       unit,
-		Since:      Since(lastChanged, now),
-		On:         IsOn(state),
-		Available:  Available(state),
-		CanToggle:  canToggle,
-		Level:      lvl,
-		Loading:    !hasHistory,
-		Preset:     -1,
-		Swatch:     -1,
-		GraphTimes: dayMarks(now),
-		Details:    entityDetails(state),
+		Kind:         kind,
+		Name:         Name(entityID, configuredName, state),
+		Icon:         icons.ForEntity(entityID, "", stateStr, attrIcon, devClass),
+		Accent:       accent,
+		Value:        val,
+		Unit:         unit,
+		Since:        Since(lastChanged, now),
+		On:           IsOn(state),
+		Available:    Available(state),
+		CanToggle:    canToggle,
+		Level:        lvl,
+		Loading:      !hasHistory,
+		Preset:       -1,
+		Swatch:       -1,
+		PresetTarget: -1,
+		SwatchTarget: -1,
+		GraphTimes:   dayMarks(now),
+		Details:      entityDetails(state),
 	}
 
 	var colors []Swatch
@@ -512,76 +529,4 @@ func BuildEntitySheet(
 	}
 
 	return data, colors
-}
-
-// BuildWeatherSheet builds the scrollable weather detail sheet with 24h curve,
-// 3-hour strip, 7-day forecast, and meteorological details.
-func BuildWeatherSheet(
-	entityID, configuredName string,
-	state, sun *EntityInfo,
-	forecasts map[ForecastKey][]ForecastEntry,
-	now int64,
-) SheetData {
-	w := BuildWeather(entityID, state, sun, forecasts, now)
-	var hourly []HourView
-	if h := forecasts[ForecastKey{EntityID: entityID, Kind: ForecastHourly}]; len(h) > 0 {
-		hourly = Hourly(h, now)
-	}
-	var daily []DayView
-	if d := forecasts[ForecastKey{EntityID: entityID, Kind: ForecastDaily}]; len(d) > 0 {
-		daily = Days(d, ForecastDaily, now, 7)
-	}
-
-	var rows []StatRow
-	addRow := func(label, value string) {
-		rows = append(rows, StatRow{Label: label, Value: value})
-	}
-	text := func(key string) string {
-		s, _ := state.Text(key)
-		return s
-	}
-
-	if speed, ok := state.Number("wind_speed"); ok {
-		wind := WithUnit(Number(speed, 0), text("wind_speed_unit"))
-		if bearing, ok := state.Number("wind_bearing"); ok {
-			wind = fmt.Sprintf("%s %s", wind, Compass(bearing))
-		}
-		addRow("Wind", wind)
-	}
-	if pressure, ok := state.Number("pressure"); ok {
-		addRow("Pressure", WithUnit(Number(pressure, 0), text("pressure_unit")))
-	}
-	for _, item := range []struct {
-		label, key, unit string
-	}{
-		{"Dew point", "dew_point", text("temperature_unit")},
-		{"Visibility", "visibility", text("visibility_unit")},
-		{"Wind gusts", "wind_gust_speed", text("wind_speed_unit")},
-		{"Cloud cover", "cloud_coverage", "%"},
-	} {
-		if v, ok := state.Number(item.key); ok {
-			addRow(item.label, WithUnit(Number(v, 1), item.unit))
-		}
-	}
-
-	name := configuredName
-	if name == "" {
-		name = Name(entityID, "", state)
-	}
-	return SheetData{
-		Kind:      SheetWeather,
-		Name:      name,
-		Icon:      w.Icon,
-		Accent:    w.IconColor,
-		Value:     WithUnit(w.Temperature, w.Unit),
-		Since:     fmt.Sprintf("%s · %s", w.Condition, w.Detail),
-		On:        true,
-		Available: Available(state),
-		Preset:    -1,
-		Swatch:    -1,
-		Weather:   w,
-		Hourly:    hourly,
-		Daily:     daily,
-		Details:   rows,
-	}
 }

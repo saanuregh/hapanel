@@ -55,6 +55,9 @@ func changedCards(sec *dashboard.Section, ids []string) []bool {
 }
 
 func (c *Controller) applyLayout(layout *dashboard.Layout, layoutErr *dashboard.LayoutError) {
+	c.clearLayoutActions()
+	clear(c.Extras.shown)
+	clear(c.Extras.ticked)
 	c.pages = nil
 	if layoutErr != nil || layout == nil {
 		c.Layout = nil
@@ -370,6 +373,8 @@ func tileViewEqual(a, b TileView) bool {
 		a.Lamp == b.Lamp &&
 		a.Vertical == b.Vertical &&
 		a.HasGraph == b.HasGraph &&
+		a.Action == b.Action &&
+		a.ActionMsg == b.ActionMsg &&
 		(!a.HasGraph || curveEqual(a.Graph, b.Graph))
 }
 
@@ -425,7 +430,10 @@ func mediaViewEqual(a, b MediaView) bool {
 		a.ArtURL == b.ArtURL &&
 		a.ArtGen == b.ArtGen &&
 		a.Tint == b.Tint &&
-		a.Position == b.Position
+		a.Position == b.Position &&
+		a.PrevAction == b.PrevAction &&
+		a.PlayAction == b.PlayAction &&
+		a.NextAction == b.NextAction
 }
 
 func calendarViewEqual(a, b CalendarView) bool {

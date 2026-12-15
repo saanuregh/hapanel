@@ -125,6 +125,15 @@ type CardView struct {
 	Todo         TodoView
 }
 
+// ActionState reports the visual feedback state of an in-flight or failed user action.
+type ActionState = look.ActionState
+
+const (
+	ActionNone  = look.ActionNone
+	ActionBusy  = look.ActionBusy
+	ActionError = look.ActionError
+)
+
 // TileView is the rendered snapshot of a single-entity tile.
 type TileView struct {
 	Card       int
@@ -144,6 +153,8 @@ type TileView struct {
 	Vertical   bool
 	Graph      graph.Curve
 	HasGraph   bool
+	Action     ActionState
+	ActionMsg  string
 }
 
 // GroupView is the rendered snapshot of an auto-grouped tile stack or grid.
@@ -192,18 +203,21 @@ type DistView struct {
 
 // MediaView is the rendered snapshot of a media-control card.
 type MediaView struct {
-	Name     string
-	Title    string
-	Artist   string
-	Active   bool
-	Playing  bool
-	State    string
-	HasArt   bool
-	ArtURL   string
-	ArtGen   uint64
-	Art      art.Shaped
-	Tint     look.RGB
-	Position float32
+	Name       string
+	Title      string
+	Artist     string
+	Active     bool
+	Playing    bool
+	State      string
+	HasArt     bool
+	ArtURL     string
+	ArtGen     uint64
+	Art        art.Shaped
+	Tint       look.RGB
+	Position   float32
+	PrevAction ActionState
+	PlayAction ActionState
+	NextAction ActionState
 }
 
 // DayCellView is one day cell in a calendar month grid.
@@ -238,6 +252,7 @@ type TodoRowView struct {
 	Due     string
 	Late    bool
 	Ticked  bool
+	Action  ActionState
 }
 
 // TodoView is the rendered snapshot of a to-do list card.

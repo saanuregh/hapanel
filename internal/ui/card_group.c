@@ -1,5 +1,6 @@
 #include "ui_internal.h"
 
+#include <math.h>
 #include <stdlib.h>
 
 typedef struct {
@@ -18,6 +19,7 @@ typedef struct {
     lv_obj_t *val_lbl;
     lv_obj_t *unit_lbl;
     lv_obj_t *spark;
+    lv_obj_t *spinner;
 } stat_slot_t;
 
 typedef struct {
@@ -25,6 +27,7 @@ typedef struct {
     lv_obj_t *root;
     lv_obj_t *name_lbl;
     lv_obj_t *val_lbl;
+    lv_obj_t *spinner;
 } toggle_slot_t;
 
 typedef struct {
@@ -37,6 +40,7 @@ typedef struct {
     lv_obj_t *header_row;
     lv_obj_t *header_bubble;
     lv_obj_t *header_icon;
+    lv_obj_t *header_spinner;
     lv_obj_t *title_lbl;
     lv_obj_t *state_lbl;
     lv_obj_t *headline_box;
@@ -46,6 +50,7 @@ typedef struct {
     press_target_t headline_target;
     lv_obj_t *headline_row;
     lv_obj_t *headline_spark;
+    lv_obj_t *headline_spinner;
 
     lv_obj_t *stats_box;
     stat_slot_t *stats;
@@ -108,10 +113,16 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
     lv_obj_set_hidden(ctx->stats_box, false);
 
     int32_t cols = count < 4 ? count : 4;
-    int32_t gap = graphs ? ui_S(sc, 10.0f) : 0;
-    int32_t pad_x = ui_S(sc, 12.0f);
-    int32_t col_stride = (ctx->width - 2 * pad_x + gap) / cols;
-    int32_t item_w = col_stride - gap;
+    int32_t cell_pad = ui_S(sc, 4.0f);
+    int32_t outer_pad = ui_S(sc, 12.0f);
+    int32_t pad_x = outer_pad - cell_pad;
+    int32_t orig_gap = graphs ? ui_S(sc, 10.0f) : 0;
+    int32_t col_stride = (ctx->width - 2 * outer_pad + orig_gap) / cols;
+    int32_t box_gap = graphs ? (orig_gap - 2 * cell_pad) : 0;
+    if (box_gap < 0) box_gap = 0;
+    int32_t item_w = col_stride - box_gap;
+    int32_t inner_w = item_w - 2 * cell_pad;
+    if (inner_w < 8) inner_w = 8;
     int32_t item_h = ui_S(sc, graphs ? 84.0f : 48.0f);
     int32_t rows = (count + cols - 1) / cols;
 
@@ -136,6 +147,7 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
         lv_obj_set_flex_flow(s->root, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(s->root, graphs ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_hor(s->root, cell_pad, 0);
         lv_obj_set_style_pad_row(s->root, ui_S(sc, 1.0f), 0);
         lv_obj_set_style_radius(s->root, ui_S(sc, 10.0f), 0);
         ui_set_press_feedback(s->root);
@@ -143,7 +155,7 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
         lv_obj_add_event_cb(s->root, press_hold_cb, LV_EVENT_LONG_PRESSED, &s->target);
 
         lv_obj_t *top = make_box(s->root, false);
-        lv_obj_set_size(top, item_w, LV_SIZE_CONTENT);
+        lv_obj_set_size(top, inner_w, LV_SIZE_CONTENT);
         lv_obj_set_layout(top, LV_LAYOUT_FLEX);
         lv_obj_set_flex_flow(top, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(top, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
@@ -157,7 +169,7 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
         s->badge_lbl = ui_make_label(top, "", f->caption_sb, UI_COL_MUTED);
 
         lv_obj_t *vrow = make_box(s->root, false);
-        lv_obj_set_size(vrow, item_w, LV_SIZE_CONTENT);
+        lv_obj_set_size(vrow, inner_w, LV_SIZE_CONTENT);
         lv_obj_set_layout(vrow, LV_LAYOUT_FLEX);
         lv_obj_set_flex_flow(vrow, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(vrow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
@@ -168,7 +180,7 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
 
         if (graphs) {
             s->spark = make_box(s->root, false);
-            lv_obj_set_size(s->spark, item_w, ui_S(sc, 30.0f));
+            lv_obj_set_size(s->spark, inner_w, ui_S(sc, 30.0f));
             ui_curve_style_t cs = {
                 .stroke_a = UI_COL_MUTED,
                 .stroke_b = UI_COL_MUTED,
@@ -179,6 +191,10 @@ static void rebuild_stats(group_ctx_t *ctx, int32_t count, bool graphs) {
             };
             ui_attach_curve(s->spark, &cs);
         }
+
+        s->spinner = ui_spinner_create(s->root, ui_S(sc, 14.0f), 2);
+        lv_obj_set_ignore_layout(s->spinner, true);
+        lv_obj_align(s->spinner, LV_ALIGN_TOP_RIGHT, -ui_S(sc, 4.0f), ui_S(sc, 4.0f));
     }
 }
 
@@ -244,30 +260,66 @@ static void rebuild_toggles(group_ctx_t *ctx, int32_t count) {
         tg->val_lbl = ui_make_label(tg->root, "", f->caption, UI_COL_MUTED);
         lv_obj_set_width(tg->val_lbl, tw);
         lv_label_set_long_mode(tg->val_lbl, LV_LABEL_LONG_MODE_DOTS);
+
+        tg->spinner = ui_spinner_create(tg->root, ui_S(sc, 15.0f), 2);
+        lv_obj_set_ignore_layout(tg->spinner, true);
+        lv_obj_align(tg->spinner, LV_ALIGN_RIGHT_MID, -ui_S(sc, 6.0f), 0);
     }
 }
 
 static void apply_group(group_ctx_t *ctx, const ui_group_t *g) {
+    float sc = ui_scale();
+    const ui_fonts_t *f = ui_fonts();
+    int32_t bw = ui_hairline_w(sc);
+
     bool lit = g->has_header && g->header.on && g->header.available;
     ui_rgb_t accent = g->has_header ? g->header.accent : UI_COL_MUTED;
     const char *glyph = g->has_header ? g->header.icon : g->headline.icon;
+    ui_action_state_t hact = g->has_header ? g->header.action : UI_ACTION_NONE;
+    const char *herr = (g->header.action_msg && g->header.action_msg[0] != '\0')
+                           ? g->header.action_msg
+                           : "Failed";
 
     ctx->header_target.card = g->header.card;
     ctx->header_target.enabled = g->has_header && g->header.tappable && g->header.available;
     ctx->header_target.can_hold = g->has_header;
     lv_obj_set_clickable(ctx->header_row, g->has_header);
 
-    lv_obj_set_style_bg_color(ctx->header_bubble, ui_color(lit ? accent : UI_COL_BRIGHT), 0);
-    lv_obj_set_style_bg_opa(ctx->header_bubble, lit ? 56 : UI_OPA_WELL, 0);
-    ui_set_label_text(ctx->header_icon, glyph);
-    lv_obj_set_style_text_color(ctx->header_icon, ui_color(lit ? accent : UI_COL_MUTED), 0);
-
     ui_set_label_text(ctx->title_lbl, g->title);
     bool has_state = g->has_header && g->header.value && g->header.value[0] != '\0';
     lv_obj_set_hidden(ctx->state_lbl, !has_state);
-    if (has_state) {
-        ui_set_label_text(ctx->state_lbl, g->header.value);
-        lv_obj_set_style_text_color(ctx->state_lbl, ui_color(lit ? accent : UI_COL_MUTED), 0);
+
+    ui_action_apply_card_border(ctx->header_row, hact,
+                                UI_COL_BRIGHT, LV_OPA_TRANSP,
+                                UI_COL_BRIGHT, LV_OPA_TRANSP);
+    lv_obj_set_style_border_width(ctx->header_row, hact == UI_ACTION_NONE ? 0 : bw, 0);
+    ui_spinner_set_active(ctx->header_spinner, hact == UI_ACTION_BUSY,
+                          lit ? accent : UI_COL_TEXT);
+
+    if (hact == UI_ACTION_ERROR) {
+        lv_obj_set_hidden(ctx->header_icon, false);
+        lv_obj_set_style_bg_color(ctx->header_bubble, ui_color(UI_COL_BAD), 0);
+        lv_obj_set_style_bg_opa(ctx->header_bubble, 0x38, 0);
+        ui_set_label_text(ctx->header_icon, UI_MDI_ERROR);
+        lv_obj_set_style_text_color(ctx->header_icon, ui_color(UI_COL_BAD), 0);
+        if (has_state) {
+            ui_set_label_text(ctx->state_lbl, herr);
+            lv_obj_set_style_text_color(ctx->state_lbl, ui_color(ui_error_text_color()), 0);
+        }
+    } else {
+        lv_obj_set_style_bg_color(ctx->header_bubble, ui_color(lit ? accent : UI_COL_BRIGHT), 0);
+        lv_obj_set_style_bg_opa(ctx->header_bubble, lit ? 56 : UI_OPA_WELL, 0);
+        if (hact == UI_ACTION_BUSY) {
+            lv_obj_set_hidden(ctx->header_icon, true);
+        } else {
+            lv_obj_set_hidden(ctx->header_icon, false);
+            ui_set_label_text(ctx->header_icon, glyph);
+            lv_obj_set_style_text_color(ctx->header_icon, ui_color(lit ? accent : UI_COL_MUTED), 0);
+        }
+        if (has_state) {
+            ui_set_label_text(ctx->state_lbl, g->header.value);
+            lv_obj_set_style_text_color(ctx->state_lbl, ui_color(lit ? accent : UI_COL_MUTED), 0);
+        }
     }
 
     lv_obj_set_hidden(ctx->headline_box, !g->has_headline);
@@ -291,6 +343,16 @@ static void apply_group(group_ctx_t *ctx, const ui_group_t *g) {
             .draw_now_dot = false,
         };
         ui_curve_update(ctx->headline_spark, &g->headline.graph, &cs);
+        lv_obj_set_style_border_width(ctx->headline_row,
+                                      g->headline.action != UI_ACTION_NONE ? bw : 0, 0);
+        ui_action_apply_card_border(ctx->headline_row, g->headline.action,
+                                    UI_COL_BRIGHT, LV_OPA_TRANSP,
+                                    UI_COL_BRIGHT, LV_OPA_TRANSP);
+        ui_spinner_set_active(ctx->headline_spinner,
+                              g->headline.action == UI_ACTION_BUSY,
+                              g->headline.accent);
+    } else {
+        ui_spinner_set_active(ctx->headline_spinner, false, UI_COL_TEXT);
     }
 
     int32_t scnt = g->stats && g->stat_count > 0 ? g->stat_count : 0;
@@ -304,11 +366,30 @@ static void apply_group(group_ctx_t *ctx, const ui_group_t *g) {
         s->target.enabled = st->tappable && st->available;
 
         ui_set_label_text(s->name_lbl, st->name);
-        bool has_badge = st->badge && st->badge[0] != '\0';
-        lv_obj_set_hidden(s->badge_lbl, !has_badge);
-        if (has_badge) {
-            ui_set_label_text(s->badge_lbl, st->badge);
-            lv_obj_set_style_text_color(s->badge_lbl, ui_color(st->badge_color), 0);
+        if (st->action == UI_ACTION_BUSY) {
+            lv_obj_set_hidden(s->badge_lbl, true);
+            ui_spinner_set_active(s->spinner, true,
+                                  (st->on && st->available) ? st->accent : UI_COL_TEXT);
+            lv_obj_set_style_border_width(s->root, 0, 0);
+        } else if (st->action == UI_ACTION_ERROR) {
+            ui_spinner_set_active(s->spinner, false, UI_COL_TEXT);
+            lv_obj_set_style_border_width(s->root, bw, 0);
+            lv_obj_set_style_border_color(s->root, ui_color(UI_COL_BAD), 0);
+            lv_obj_set_style_border_opa(s->root, UI_OPA_ERR_BDR, 0);
+            lv_obj_set_style_text_font(s->badge_lbl, f->ico_15, 0);
+            ui_set_label_text(s->badge_lbl, UI_MDI_ERROR);
+            lv_obj_set_style_text_color(s->badge_lbl, ui_color(UI_COL_BAD), 0);
+            lv_obj_set_hidden(s->badge_lbl, false);
+        } else {
+            ui_spinner_set_active(s->spinner, false, UI_COL_TEXT);
+            lv_obj_set_style_border_width(s->root, 0, 0);
+            bool has_badge = st->badge && st->badge[0] != '\0';
+            lv_obj_set_hidden(s->badge_lbl, !has_badge);
+            if (has_badge) {
+                lv_obj_set_style_text_font(s->badge_lbl, f->caption_sb, 0);
+                ui_set_label_text(s->badge_lbl, st->badge);
+                lv_obj_set_style_text_color(s->badge_lbl, ui_color(st->badge_color), 0);
+            }
         }
         ui_set_label_text(s->val_lbl, st->value);
         lv_obj_set_style_text_color(s->val_lbl,
@@ -335,13 +416,25 @@ static void apply_group(group_ctx_t *ctx, const ui_group_t *g) {
         const ui_tile_t *tt = &g->toggles[i];
         toggle_slot_t *tg = &ctx->toggles[i];
         bool tlit = tt->on && tt->available;
+        const char *terr = (tt->action_msg && tt->action_msg[0] != '\0') ? tt->action_msg : "Failed";
         tg->target.card = tt->card;
         tg->target.enabled = tt->tappable && tt->available;
 
         ui_tile_glow_update(tg->root, tlit, tt->accent, 77, false, 0.0f, 0.0f, 0.0f, 12.0f);
         ui_set_label_text(tg->name_lbl, tt->name);
-        ui_set_label_text(tg->val_lbl, tt->value);
-        lv_obj_set_style_text_color(tg->val_lbl, ui_color(tlit ? UI_COL_TEXT : UI_COL_MUTED), 0);
+        ui_action_apply_card_border(tg->root, tt->action,
+                                    UI_COL_BRIGHT, UI_OPA_GRID,
+                                    UI_COL_BRIGHT, LV_OPA_TRANSP);
+        lv_obj_set_style_border_width(tg->root, tt->action == UI_ACTION_NONE ? 0 : bw, 0);
+        ui_spinner_set_active(tg->spinner, tt->action == UI_ACTION_BUSY,
+                              tlit ? tt->accent : UI_COL_TEXT);
+        if (tt->action == UI_ACTION_ERROR) {
+            ui_set_label_text(tg->val_lbl, terr);
+            lv_obj_set_style_text_color(tg->val_lbl, ui_color(ui_error_text_color()), 0);
+        } else {
+            ui_set_label_text(tg->val_lbl, tt->value);
+            lv_obj_set_style_text_color(tg->val_lbl, ui_color(tlit ? UI_COL_TEXT : UI_COL_MUTED), 0);
+        }
     }
 }
 
@@ -390,6 +483,10 @@ lv_obj_t *ui_card_group_create(lv_obj_t *parent, int page, int section, int card
     lv_obj_set_style_radius(ctx->header_bubble, bsz / 2, 0);
     ctx->header_icon = ui_make_label(ctx->header_bubble, "", f->ico_17, UI_COL_MUTED);
     lv_obj_center(ctx->header_icon);
+    int32_t hdr_stroke = ui_S(sc, 2.3f);
+    if (hdr_stroke < 2) hdr_stroke = 2;
+    ctx->header_spinner = ui_spinner_create(ctx->header_bubble, ui_S(sc, 18.0f), hdr_stroke);
+    lv_obj_center(ctx->header_spinner);
 
     lv_obj_t *tcol = make_box(hdr, false);
     lv_obj_set_size(tcol, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -426,6 +523,9 @@ lv_obj_t *ui_card_group_create(lv_obj_t *parent, int page, int section, int card
     lv_obj_set_pos(ctx->headline_spark, ui_S(sc, 12.0f), 0);
     lv_obj_set_size(ctx->headline_spark, width - ui_S(sc, 24.0f), ui_S(sc, 30.0f));
     ui_attach_curve(ctx->headline_spark, NULL);
+    ctx->headline_spinner = ui_spinner_create(ctx->headline_row, ui_S(sc, 14.0f), 2);
+    lv_obj_set_ignore_layout(ctx->headline_spinner, true);
+    lv_obj_align(ctx->headline_spinner, LV_ALIGN_RIGHT_MID, -ui_S(sc, 8.0f), 0);
     lv_obj_set_hidden(ctx->headline_row, true);
 
     ctx->stats_box = make_box(obj, false);

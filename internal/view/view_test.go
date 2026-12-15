@@ -584,3 +584,585 @@ func TestNeighborLazyRefreshEvictionDiffAndCrossRowShortening(t *testing.T) {
 	c2.Apply(ha.Update{Kind: ha.UpdateLayout, Layout: &l})
 	c2.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
 }
+
+func TestActionFastNoFlash(t *testing.T) {
+	h := newHarness(t)
+	h.applyLayout(`{"views":[{"cards":[
+		{"type":"tile","entity":"light.desk","name":"Desk"},
+		{"type":"tile","entity":"light.locked","name":"Locked","tap_action":{"action":"none"}}
+	]}]}`)
+	h.applyStates(
+		ch("light.desk", namedSt("off", "Desk")),
+		ch("light.locked", namedSt("off", "Locked")),
+	)
+
+	// TapActionNone sends no command and leaves the action timer disarmed.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 1})
+	if cmds := h.drainCmds(); len(cmds) != 0 {
+		t.Fatalf("TapActionNone should send 0 commands, got %+v", cmds)
+	}
+	if h.c.sched.actionActive {
+		t.Fatalf("TapActionNone should not arm action timer")
+	}
+
+	// Fast ack -> state within 250ms never enters ActionBusy and disarms scheduler.
+	updatesBefore := h.r.updateCalls[0]
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	cmds := h.drainCmds()
+	if len(cmds) != 1 || cmds[0].Kind != ha.CommandTap || cmds[0].ActionID == 0 {
+		t.Fatalf("expected tracked tap cmd, got %+v", cmds)
+	}
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone || h.r.updateCalls[0] != updatesBefore {
+		t.Fatalf("t=0 should not flash or redraw: action=%v calls=%d/%d", pageTiles(h.r, 0, 0)[0].Action, h.r.updateCalls[0], updatesBefore)
+	}
+	h.advance(100 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone {
+		t.Fatalf("t=100ms should stay ActionNone, got %v", pageTiles(h.r, 0, 0)[0].Action)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: cmds[0].ActionID, ActionOK: true})
+	h.advance(50 * time.Millisecond)
+	h.applyStates(ch("light.desk", namedSt("on", "Desk")))
+	if tile := pageTiles(h.r, 0, 0)[0]; tile.Action != ActionNone || !tile.On {
+		t.Fatalf("after fast state: action=%v on=%v", tile.Action, tile.On)
+	}
+	if h.c.sched.actionActive {
+		t.Fatalf("action timer should disarm when no actions remain")
+	}
+	h.advance(300 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone {
+		t.Fatalf("completed fast action should never flash busy")
+	}
+
+	// Reverse order: UpdateStates arrives before UpdateActionResult within 250ms.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	cmds = h.drainCmds()
+	if len(cmds) != 1 || cmds[0].ActionID == 0 {
+		t.Fatalf("expected second tracked tap cmd, got %+v", cmds)
+	}
+	h.advance(60 * time.Millisecond)
+	h.applyStates(ch("light.desk", namedSt("off", "Desk")))
+	h.advance(40 * time.Millisecond)
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: cmds[0].ActionID, ActionOK: true})
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone || h.c.sched.actionActive {
+		t.Fatalf("reverse fast order should complete immediately: action=%v active=%v", pageTiles(h.r, 0, 0)[0].Action, h.c.sched.actionActive)
+	}
+}
+
+func TestActionBusyAndConfirmGrace(t *testing.T) {
+	h := newHarness(t)
+	h.applyLayout(`{"views":[{"type":"sections","sections":[{"cards":[
+		{"type":"tile","entity":"light.desk","name":"Desk"},
+		{"type":"grid","columns":2,"cards":[
+			{"type":"tile","entity":"switch.pc","name":"PC"},
+			{"type":"tile","entity":"switch.sock","name":"Socket"}
+		]},
+		{"type":"media-control","entity":"media_player.speaker"},
+		{"type":"todo-list","entity":"todo.list"}
+	]}]}]}`)
+	h.applyStates(
+		ch("light.desk", namedSt("off", "Desk")),
+		ch("switch.pc", namedSt("off", "PC")),
+		ch("switch.sock", namedSt("off", "Socket")),
+		ch("media_player.speaker", st("paused", map[string]any{"friendly_name": "Speaker", "media_title": "Song"})),
+		ch("todo.list", namedSt("2", "Tasks")),
+	)
+	h.c.Apply(ha.Update{Kind: ha.UpdateTodoItems, EntityID: "todo.list", Items: map[string]any{
+		"items": []any{
+			map[string]any{"uid": "u1", "summary": "First", "status": "needs_action"},
+			map[string]any{"uid": "u2", "summary": "Second", "status": "needs_action"},
+		},
+	}})
+
+	// 1. Tile toggle: promotes at 250ms, stays busy through 750ms grace after ack, then clears silently.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	id := h.drainCmds()[0].ActionID
+	h.advance(249 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone {
+		t.Fatalf("should stay ActionNone at 249ms")
+	}
+	h.advance(1 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionBusy {
+		t.Fatalf("should promote to ActionBusy at 250ms, got %v", pageTiles(h.r, 0, 0)[0].Action)
+	}
+	h.advance(50 * time.Millisecond)
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id, ActionOK: true})
+	h.advance(749 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionBusy {
+		t.Fatalf("should stay ActionBusy during 750ms confirmation grace")
+	}
+	h.advance(1 * time.Millisecond)
+	if tile := pageTiles(h.r, 0, 0)[0]; tile.Action != ActionNone || tile.ActionMsg != "" {
+		t.Fatalf("grace expiry should clear silently as success, got action=%v msg=%q", tile.Action, tile.ActionMsg)
+	}
+	if h.c.sched.actionActive {
+		t.Fatalf("scheduler should disarm after grace expiry")
+	}
+
+	// 2. Tile toggle clears early when UpdateStates arrives inside confirmation grace.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	id = h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id, ActionOK: true})
+	h.advance(100 * time.Millisecond)
+	h.applyStates(ch("light.desk", namedSt("on", "Desk")))
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone || h.c.sched.actionActive {
+		t.Fatalf("UpdateStates inside grace should clear immediately")
+	}
+
+	// 3. Group card header & toggle + media play_pause project busy correctly.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 1})
+	gHeaderID := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 2})
+	gToggleID := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 3, Name: "media", Value: "media_play_pause"})
+	mediaID := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	cards := pageCards(h.r, 0, 0)
+	if cards[1].Group.Header.Action != ActionBusy || cards[1].Group.Toggles[0].Action != ActionBusy {
+		t.Fatalf("group actions not busy: header=%v toggle=%v", cards[1].Group.Header.Action, cards[1].Group.Toggles[0].Action)
+	}
+	if cards[2].Media.PlayAction != ActionBusy || cards[2].Media.PrevAction != ActionNone || cards[2].Media.NextAction != ActionNone {
+		t.Fatalf("media play_pause busy mismatch: %+v", cards[2].Media)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: gHeaderID, ActionOK: true})
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: gToggleID, ActionOK: true})
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: mediaID, ActionOK: true})
+	h.applyStates(
+		ch("switch.pc", namedSt("on", "PC")),
+		ch("switch.sock", namedSt("on", "Socket")),
+		ch("media_player.speaker", st("playing", map[string]any{"friendly_name": "Speaker", "media_title": "Song"})),
+	)
+	cards = pageCards(h.r, 0, 0)
+	if cards[1].Group.Header.Action != ActionNone || cards[1].Group.Toggles[0].Action != ActionNone || cards[2].Media.PlayAction != ActionNone {
+		t.Fatalf("expected group and media actions cleared")
+	}
+
+	// 4. To-do item uses 1000ms grace and clears early when UpdateTodoItems removes its UID (preserving sibling tick).
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 4, Name: "done", Value: "u1"})
+	todoID1 := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 4, Name: "done", Value: "u2"})
+	todoID2 := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	td := pageCards(h.r, 0, 0)[3].Todo
+	if td.Items[0].Action != ActionBusy || td.Items[1].Action != ActionBusy {
+		t.Fatalf("expected both todo items busy: %+v", td.Items)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: todoID1, ActionOK: true})
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: todoID2, ActionOK: true})
+	// UpdateTodoItems removes u1 while u2 stays open: u2 must retain Ticked and ActionBusy.
+	h.c.Apply(ha.Update{Kind: ha.UpdateTodoItems, EntityID: "todo.list", Items: map[string]any{
+		"items": []any{
+			map[string]any{"uid": "u1", "summary": "First", "status": "completed"},
+			map[string]any{"uid": "u2", "summary": "Second", "status": "needs_action"},
+		},
+	}})
+	td = pageCards(h.r, 0, 0)[3].Todo
+	if len(td.Items) != 1 || td.Items[0].UID != "u2" || !td.Items[0].Ticked || td.Items[0].Action != ActionBusy {
+		t.Fatalf("sibling u2 should stay ticked and busy: %+v", td.Items)
+	}
+	h.advance(900 * time.Millisecond)
+	if pageCards(h.r, 0, 0)[3].Todo.Items[0].Action != ActionBusy {
+		t.Fatalf("todo grace should last 1000ms (still busy at 900ms)")
+	}
+	h.advance(100 * time.Millisecond)
+	if pageCards(h.r, 0, 0)[3].Todo.Items[0].Action != ActionNone || h.c.sched.actionActive {
+		t.Fatalf("todo grace should clear silently at 1000ms")
+	}
+}
+
+func TestActionStatelessClearsOnAck(t *testing.T) {
+	h := newHarness(t)
+	h.applyLayout(`{"views":[{"type":"sections","sections":[{"cards":[
+		{"type":"tile","entity":"script.goodnight","name":"Goodnight","tap_action":{"action":"perform-action","perform_action":"script.turn_on"}},
+		{"type":"media-control","entity":"media_player.speaker"},
+		{"type":"tile","entity":"light.neon","name":"Neon"},
+		{"type":"tile","entity":"fan.purifier","name":"Purifier"},
+		{"type":"weather-forecast","entity":"weather.home"}
+	]}]}]}`)
+	h.applyStates(
+		ch("script.goodnight", namedSt("off", "Goodnight")),
+		ch("media_player.speaker", st("playing", map[string]any{"friendly_name": "Speaker", "media_title": "Song"})),
+		ch("light.neon", st("on", map[string]any{"brightness": 128, "supported_color_modes": []any{"hs"}, "color_mode": "hs", "hs_color": []any{0.0, 100.0}})),
+		ch("fan.purifier", st("on", map[string]any{"friendly_name": "Purifier", "preset_modes": []any{"Auto", "Sleep"}, "preset_mode": "Auto", "percentage": 33})),
+		ch("weather.home", st("sunny", map[string]any{"temperature": 21.5, "temperature_unit": "°C"})),
+	)
+
+	// Weather sheet initializes PresetTarget and SwatchTarget to -1.
+	h.c.HandleEvent(Event{Kind: EventHold, Page: 0, Section: 0, Card: 4})
+	if h.r.sheet.PresetTarget != -1 || h.r.sheet.SwatchTarget != -1 {
+		t.Fatalf("weather sheet targets = (%d, %d), want (-1, -1)", h.r.sheet.PresetTarget, h.r.sheet.SwatchTarget)
+	}
+	h.c.HandleEvent(Event{Kind: EventSheetClosed})
+
+	// 1. TapActionCall tile clears immediately on ack without waiting for state change.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	callID := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionBusy {
+		t.Fatalf("TapActionCall should be busy at 250ms")
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: callID, ActionOK: true})
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone || h.c.sched.actionActive {
+		t.Fatalf("TapActionCall should clear immediately on ack")
+	}
+
+	// 2. Media prev/next skip buttons clear immediately on ack.
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 1, Name: "media", Value: "media_next_track"})
+	nextID := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 1, Name: "media", Value: "media_previous_track"})
+	prevID := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	m := pageCards(h.r, 0, 0)[1].Media
+	if m.NextAction != ActionBusy || m.PrevAction != ActionBusy || m.PlayAction != ActionNone {
+		t.Fatalf("media skip busy mismatch: %+v", m)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: nextID, ActionOK: true})
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: prevID, ActionOK: true})
+	m = pageCards(h.r, 0, 0)[1].Media
+	if m.NextAction != ActionNone || m.PrevAction != ActionNone || h.c.sched.actionActive {
+		t.Fatalf("media skip should clear immediately on ack: %+v", m)
+	}
+
+	// 3. Light sheet level & swatch clear immediately on ack and track SwatchTarget.
+	h.c.HandleEvent(Event{Kind: EventHold, Page: 0, Section: 0, Card: 2})
+	h.drainCmds()
+	if h.r.sheet.PresetTarget != -1 || h.r.sheet.SwatchTarget != -1 {
+		t.Fatalf("entity sheet targets = (%d, %d), want (-1, -1)", h.r.sheet.PresetTarget, h.r.sheet.SwatchTarget)
+	}
+	h.c.HandleEvent(Event{Kind: EventSheetLevel, Level: 0.75})
+	lvlID := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventSheetSwatch, Index: 2})
+	swID := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	if h.r.sheet.LevelAction != ActionBusy || h.r.sheet.SwatchAction != ActionBusy || h.r.sheet.SwatchTarget != 2 {
+		t.Fatalf("light sheet busy state mismatch: lvl=%v sw=%v target=%d", h.r.sheet.LevelAction, h.r.sheet.SwatchAction, h.r.sheet.SwatchTarget)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: lvlID, ActionOK: true})
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: swID, ActionOK: true})
+	if h.r.sheet.LevelAction != ActionNone || h.r.sheet.SwatchAction != ActionNone || h.r.sheet.SwatchTarget != -1 || h.c.sched.actionActive {
+		t.Fatalf("light sheet actions should clear immediately on ack: %+v", h.r.sheet)
+	}
+
+	// 4. Fan sheet preset clears immediately on ack and tracks PresetTarget.
+	h.c.HandleEvent(Event{Kind: EventHold, Page: 0, Section: 0, Card: 3})
+	h.drainCmds()
+	h.c.HandleEvent(Event{Kind: EventSheetPreset, Index: 1})
+	presetID := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	if h.r.sheet.PresetAction != ActionBusy || h.r.sheet.PresetTarget != 1 {
+		t.Fatalf("fan preset busy mismatch: action=%v target=%d", h.r.sheet.PresetAction, h.r.sheet.PresetTarget)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: presetID, ActionOK: true})
+	if h.r.sheet.PresetAction != ActionNone || h.r.sheet.PresetTarget != -1 || h.c.sched.actionActive {
+		t.Fatalf("fan preset should clear immediately on ack: action=%v target=%d", h.r.sheet.PresetAction, h.r.sheet.PresetTarget)
+	}
+}
+
+func TestActionErrorRollbackAndAutoClear(t *testing.T) {
+	h := newHarness(t)
+	h.applyLayout(`{"views":[{"type":"sections","sections":[{"cards":[
+		{"type":"tile","entity":"light.desk","name":"Desk"},
+		{"type":"todo-list","entity":"todo.list"}
+	]}]}]}`)
+	h.applyStates(
+		ch("light.desk", st("on", map[string]any{"friendly_name": "Desk", "brightness": 128})),
+		ch("todo.list", namedSt("2", "Tasks")),
+	)
+	h.c.Apply(ha.Update{Kind: ha.UpdateTodoItems, EntityID: "todo.list", Items: map[string]any{
+		"items": []any{
+			map[string]any{"uid": "u1", "summary": "Milk", "status": "needs_action"},
+			map[string]any{"uid": "u2", "summary": "Bread", "status": "needs_action"},
+		},
+	}})
+
+	// 1. Tile error maps generic reason -> "Failed", auto-clears at +2500ms.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	id := h.drainCmds()[0].ActionID
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id, ActionOK: false, ActionErr: "home_assistant_error"})
+	tile := pageTiles(h.r, 0, 0)[0]
+	if tile.Action != ActionError || tile.ActionMsg != "Failed" {
+		t.Fatalf("tile error = (%v, %q), want (ActionError, Failed)", tile.Action, tile.ActionMsg)
+	}
+	h.advance(2499 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionError {
+		t.Fatalf("tile error cleared too early at 2499ms")
+	}
+	h.advance(1 * time.Millisecond)
+	tile = pageTiles(h.r, 0, 0)[0]
+	if tile.Action != ActionNone || tile.ActionMsg != "" || h.c.sched.actionActive {
+		t.Fatalf("tile error should auto-clear at 2500ms: action=%v msg=%q active=%v", tile.Action, tile.ActionMsg, h.c.sched.actionActive)
+	}
+
+	// Offline/Disconnected/Auth failed all map to "Offline".
+	for _, reason := range []string{"Offline", "Disconnected", "Auth failed"} {
+		h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+		id = h.drainCmds()[0].ActionID
+		h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id, ActionOK: false, ActionErr: reason})
+		if got := pageTiles(h.r, 0, 0)[0].ActionMsg; got != "Offline" {
+			t.Fatalf("reason %q mapped to %q, want Offline", reason, got)
+		}
+		h.advance(2500 * time.Millisecond)
+	}
+
+	// 2. To-do failure rolls back ONLY the failed UID and preserves sibling ticked item.
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 1, Name: "done", Value: "u1"})
+	id1 := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 1, Name: "done", Value: "u2"})
+	id2 := h.drainCmds()[0].ActionID
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id1, ActionOK: false, ActionErr: "Refused"})
+	td := pageCards(h.r, 0, 0)[1].Todo
+	if td.Items[0].Ticked || td.Items[0].Action != ActionError {
+		t.Fatalf("failed todo u1 should roll back and show error: %+v", td.Items[0])
+	}
+	if !td.Items[1].Ticked || td.Items[1].Action == ActionError || td.Open != "1 open" {
+		t.Fatalf("sibling todo u2 must stay ticked: items=%+v open=%q", td.Items, td.Open)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id2, ActionOK: true})
+	h.advance(2500 * time.Millisecond)
+	td = pageCards(h.r, 0, 0)[1].Todo
+	if td.Items[0].Action != ActionNone || !td.Items[1].Ticked {
+		t.Fatalf("after u1 error auto-clear: %+v", td.Items)
+	}
+
+	// 3. Sheet slider failure resets to authoritative HA state and sets ActionError, auto-clearing at +2500ms.
+	h.c.HandleEvent(Event{Kind: EventHold, Page: 0, Section: 0, Card: 0})
+	h.drainCmds()
+	authLevel := h.r.sheet.Level
+	h.c.HandleEvent(Event{Kind: EventSheetLevel, Level: 0.9})
+	lvlID := h.drainCmds()[0].ActionID
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: lvlID, ActionOK: false, ActionErr: "home_assistant_error"})
+	if h.r.sheet.LevelAction != ActionError || h.r.sheet.ActionError != "Action failed · try again" || h.r.sheet.Level != authLevel {
+		t.Fatalf("sheet error rollback mismatch: action=%v err=%q level=%v want=%v", h.r.sheet.LevelAction, h.r.sheet.ActionError, h.r.sheet.Level, authLevel)
+	}
+	h.advance(2500 * time.Millisecond)
+	if h.r.sheet.LevelAction != ActionNone || h.r.sheet.ActionError != "" {
+		t.Fatalf("sheet error should auto-clear at 2500ms: action=%v err=%q", h.r.sheet.LevelAction, h.r.sheet.ActionError)
+	}
+
+	// 4. Dropped command on full channel immediately fails tile & rolls back to-do tick.
+	now := time.Date(2026, time.November, 18, 12, 0, 0, 0, time.Local)
+	r2 := newFakeRenderer()
+	c2 := NewController(r2, make(chan ha.Command), WithClock(func() time.Time { return now }))
+	l, err := dashboard.ParseLayout([]byte(`{"views":[{"type":"sections","sections":[{"cards":[
+		{"type":"tile","entity":"light.desk","name":"Desk"},
+		{"type":"todo-list","entity":"todo.list"}
+	]}]}]}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	c2.Apply(ha.Update{Kind: ha.UpdateLayout, Layout: &l})
+	c2.Apply(ha.Update{Kind: ha.UpdateTodoItems, EntityID: "todo.list", Items: map[string]any{
+		"items": []any{map[string]any{"uid": "u1", "summary": "Milk", "status": "needs_action"}},
+	}})
+	c2.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	if got := pageTiles(r2, 0, 0)[0]; got.Action != ActionError || got.ActionMsg != "Failed" {
+		t.Fatalf("full channel tap should immediately fail: action=%v msg=%q", got.Action, got.ActionMsg)
+	}
+	c2.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 1, Name: "done", Value: "u1"})
+	if got := pageCards(r2, 0, 0)[1].Todo.Items[0]; got.Ticked || got.Action != ActionError {
+		t.Fatalf("full channel todo should immediately roll back and error: %+v", got)
+	}
+}
+
+func TestActionSupersedeAndToggleGuard(t *testing.T) {
+	h := newHarness(t)
+	h.applyLayout(`{"views":[{"type":"sections","sections":[{"cards":[
+		{"type":"tile","entity":"light.desk","name":"Desk"},
+		{"type":"tile","entity":"script.scene","name":"Scene","tap_action":{"action":"call-service","service":"script.turn_on"}},
+		{"type":"media-control","entity":"media_player.speaker"}
+	]}]}]}`)
+	h.applyStates(
+		ch("light.desk", st("on", map[string]any{"friendly_name": "Desk", "brightness": 128, "supported_color_modes": []any{"hs"}, "color_mode": "hs", "hs_color": []any{0.0, 100.0}})),
+		ch("script.scene", namedSt("off", "Scene")),
+		ch("media_player.speaker", st("playing", map[string]any{"friendly_name": "Speaker", "media_title": "Song"})),
+	)
+
+	// 1. Toggle ignores taps while queued or busy, but tapping during phaseError clears error and retries.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	cmds := h.drainCmds()
+	if len(cmds) != 1 {
+		t.Fatalf("expected 1 initial tap cmd, got %d", len(cmds))
+	}
+	id1 := cmds[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0}) // while queued
+	if cmds = h.drainCmds(); len(cmds) != 0 {
+		t.Fatalf("bounce tap while queued should be ignored, got %+v", cmds)
+	}
+	h.advance(250 * time.Millisecond)
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0}) // while busy
+	if cmds = h.drainCmds(); len(cmds) != 0 {
+		t.Fatalf("bounce tap while busy should be ignored, got %+v", cmds)
+	}
+	// Fail id1, then tap immediately while in phaseError.
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: id1, ActionOK: false, ActionErr: "Refused"})
+	if pageTiles(h.r, 0, 0)[0].Action != ActionError {
+		t.Fatalf("expected ActionError before retry")
+	}
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	cmds = h.drainCmds()
+	if len(cmds) != 1 || cmds[0].ActionID == id1 {
+		t.Fatalf("retry during error should send fresh ActionID, got %+v", cmds)
+	}
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone {
+		t.Fatalf("retry during error should clear ActionError immediately, got %v", pageTiles(h.r, 0, 0)[0].Action)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: cmds[0].ActionID, ActionOK: true})
+	h.applyStates(ch("light.desk", st("off", map[string]any{"friendly_name": "Desk"})))
+
+	// 2. Media play_pause bounce guard vs media_next_track supersede.
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 2, Name: "media", Value: "media_play_pause"})
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 2, Name: "media", Value: "media_play_pause"})
+	if cmds = h.drainCmds(); len(cmds) != 1 {
+		t.Fatalf("media_play_pause should guard double-tap, got %+v", cmds)
+	}
+	playID := cmds[0].ActionID
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: playID, ActionOK: true})
+	h.applyStates(ch("media_player.speaker", st("paused", map[string]any{"friendly_name": "Speaker", "media_title": "Song"})))
+
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 2, Name: "media", Value: "media_next_track"})
+	skip1 := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 2, Name: "media", Value: "media_next_track"})
+	skip2 := h.drainCmds()[0].ActionID
+	if skip2 == skip1 {
+		t.Fatalf("superseding media_next_track should allocate new ActionID")
+	}
+	// Stale failure for skip1 must be ignored.
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: skip1, ActionOK: false, ActionErr: "Refused"})
+	if pageCards(h.r, 0, 0)[2].Media.NextAction != ActionNone {
+		t.Fatalf("stale skip1 error should be ignored, got %v", pageCards(h.r, 0, 0)[2].Media.NextAction)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: skip2, ActionOK: true})
+
+	// 3. TapActionCall supersedes and ignores stale result.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 1})
+	call1 := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 1})
+	call2 := h.drainCmds()[0].ActionID
+	if call2 == call1 {
+		t.Fatalf("TapActionCall should supersede")
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: call1, ActionOK: false, ActionErr: "Refused"})
+	if pageTiles(h.r, 0, 0)[1].Action != ActionNone {
+		t.Fatalf("stale call1 error should be ignored")
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: call2, ActionOK: true})
+
+	// 4. Sheet power toggle guards bounce; sheet level & swatch supersede and ignore stale results.
+	h.c.HandleEvent(Event{Kind: EventHold, Page: 0, Section: 0, Card: 0})
+	h.drainCmds()
+	h.c.HandleEvent(Event{Kind: EventSheetToggle})
+	h.c.HandleEvent(Event{Kind: EventSheetToggle})
+	if cmds = h.drainCmds(); len(cmds) != 1 {
+		t.Fatalf("EventSheetToggle should guard double-tap, got %+v", cmds)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: cmds[0].ActionID, ActionOK: true})
+	h.applyStates(ch("light.desk", st("on", map[string]any{"friendly_name": "Desk", "brightness": 128, "supported_color_modes": []any{"hs"}, "color_mode": "hs", "hs_color": []any{0.0, 100.0}})))
+
+	h.c.HandleEvent(Event{Kind: EventSheetLevel, Level: 0.3})
+	lvl1 := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	if h.r.sheet.LevelAction != ActionBusy {
+		t.Fatalf("expected sheet level busy before supersede")
+	}
+	h.c.HandleEvent(Event{Kind: EventSheetLevel, Level: 0.8})
+	lvl2 := h.drainCmds()[0].ActionID
+	if lvl2 == lvl1 || h.r.sheet.LevelAction != ActionNone {
+		t.Fatalf("superseding level should reset busy to queued: id=%d/%d action=%v", lvl1, lvl2, h.r.sheet.LevelAction)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: lvl1, ActionOK: false, ActionErr: "Refused"})
+	if h.r.sheet.LevelAction != ActionNone || h.r.sheet.ActionError != "" {
+		t.Fatalf("stale sheet level error should be ignored")
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: lvl2, ActionOK: true})
+
+	h.c.HandleEvent(Event{Kind: EventSheetSwatch, Index: 0})
+	sw1 := h.drainCmds()[0].ActionID
+	h.c.HandleEvent(Event{Kind: EventSheetSwatch, Index: 3})
+	sw2 := h.drainCmds()[0].ActionID
+	h.advance(250 * time.Millisecond)
+	if h.r.sheet.SwatchAction != ActionBusy || h.r.sheet.SwatchTarget != 3 {
+		t.Fatalf("superseded swatch target mismatch: action=%v target=%d", h.r.sheet.SwatchAction, h.r.sheet.SwatchTarget)
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: sw1, ActionOK: false, ActionErr: "Refused"})
+	if h.r.sheet.SwatchAction != ActionBusy || h.r.sheet.SwatchTarget != 3 {
+		t.Fatalf("stale swatch error should be ignored")
+	}
+	h.c.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: sw2, ActionOK: true})
+}
+
+func TestActionDisconnectAndTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.applyLayout(`{"views":[{"type":"sections","sections":[{"cards":[
+		{"type":"tile","entity":"light.desk","name":"Desk"},
+		{"type":"todo-list","entity":"todo.list"}
+	]}]}]}`)
+	h.applyStates(
+		ch("light.desk", st("on", map[string]any{"friendly_name": "Desk", "brightness": 128})),
+		ch("todo.list", namedSt("1", "Tasks")),
+	)
+	h.c.Apply(ha.Update{Kind: ha.UpdateTodoItems, EntityID: "todo.list", Items: map[string]any{
+		"items": []any{map[string]any{"uid": "u1", "summary": "Milk", "status": "needs_action"}},
+	}})
+
+	// 1. Hard 8s timeout while !ackReceived transitions tile and sheet to ActionError ("Timed out") and auto-clears at +2.5s.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	h.drainCmds()
+	h.c.HandleEvent(Event{Kind: EventHold, Page: 0, Section: 0, Card: 0})
+	h.drainCmds()
+	h.c.HandleEvent(Event{Kind: EventSheetToggle})
+	h.drainCmds()
+
+	h.advance(250 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionBusy || h.r.sheet.PowerAction != ActionBusy {
+		t.Fatalf("expected busy at 250ms: tile=%v sheet=%v", pageTiles(h.r, 0, 0)[0].Action, h.r.sheet.PowerAction)
+	}
+	h.advance(7749 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionBusy || h.r.sheet.PowerAction != ActionBusy {
+		t.Fatalf("should stay busy at 7999ms")
+	}
+	h.advance(1 * time.Millisecond)
+	tile := pageTiles(h.r, 0, 0)[0]
+	if tile.Action != ActionError || tile.ActionMsg != "Timed out" {
+		t.Fatalf("tile timeout = (%v, %q), want (ActionError, Timed out)", tile.Action, tile.ActionMsg)
+	}
+	if h.r.sheet.PowerAction != ActionError || h.r.sheet.ActionError != "Timed out" {
+		t.Fatalf("sheet timeout = (%v, %q), want (ActionError, Timed out)", h.r.sheet.PowerAction, h.r.sheet.ActionError)
+	}
+	h.advance(2500 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone || h.r.sheet.PowerAction != ActionNone || h.r.sheet.ActionError != "" || h.c.sched.actionActive {
+		t.Fatalf("timeout error should auto-clear at +2500ms")
+	}
+
+	// 2. Non-connected UpdateConnection immediately fails all active actions with "Offline" and rolls back to-do ticks.
+	for _, connKind := range []ha.ConnectionKind{ha.ConnectionRetrying, ha.ConnectionAuthFailed, ha.ConnectionConnecting} {
+		h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+		h.c.HandleEvent(Event{Kind: EventCardAction, Page: 0, Section: 0, Card: 1, Name: "done", Value: "u1"})
+		h.c.HandleEvent(Event{Kind: EventSheetToggle})
+		h.drainCmds()
+
+		h.c.Apply(ha.Update{Kind: ha.UpdateConnection, Connection: ha.ConnectionState{Kind: connKind, Seconds: 3}})
+		if got := pageTiles(h.r, 0, 0)[0]; got.Action != ActionError || got.ActionMsg != "Offline" {
+			t.Fatalf("connKind=%v tile = (%v, %q), want Offline", connKind, got.Action, got.ActionMsg)
+		}
+		if got := pageCards(h.r, 0, 0)[1].Todo.Items[0]; got.Ticked || got.Action != ActionError {
+			t.Fatalf("connKind=%v todo should roll back and error: %+v", connKind, got)
+		}
+		if h.r.sheet.PowerAction != ActionError || h.r.sheet.ActionError != "Offline" {
+			t.Fatalf("connKind=%v sheet = (%v, %q), want Offline", connKind, h.r.sheet.PowerAction, h.r.sheet.ActionError)
+		}
+		h.advance(2500 * time.Millisecond)
+	}
+
+	// 3. Layout update clears scopeCard actions.
+	h.c.HandleEvent(Event{Kind: EventTap, Page: 0, Section: 0, Card: 0})
+	h.drainCmds()
+	h.advance(250 * time.Millisecond)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionBusy {
+		t.Fatalf("expected busy before layout change")
+	}
+	h.applyLayout(`{"views":[{"type":"sections","sections":[{"cards":[{"type":"tile","entity":"light.desk","name":"Desk"}]}]}]}`)
+	if pageTiles(h.r, 0, 0)[0].Action != ActionNone || h.c.sched.actionActive {
+		t.Fatalf("applyLayout should clear scopeCard actions: action=%v active=%v", pageTiles(h.r, 0, 0)[0].Action, h.c.sched.actionActive)
+	}
+}

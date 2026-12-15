@@ -24,6 +24,7 @@ typedef struct {
     lv_obj_t *halo;
     lv_obj_t *bubble;
     lv_obj_t *icon_lbl;
+    lv_obj_t *spinner;
     lv_obj_t *name_lbl;
     lv_obj_t *val_lbl;
     lv_obj_t *unit_lbl;
@@ -31,19 +32,12 @@ typedef struct {
     lv_obj_t *spark;
     lv_obj_t *bar_track;
     lv_obj_t *bar_fill;
+    bool bar_visible;
+    int32_t bar_target_w;
 } tile_ctx_t;
 
-static ui_rgb_t mix_rgb(ui_rgb_t a, ui_rgb_t b, float factor) {
-    float inv = 1.0f - factor;
-    uint32_t ar = (a >> 16) & 0xffu, ag = (a >> 8) & 0xffu, ab = a & 0xffu;
-    uint32_t br = (b >> 16) & 0xffu, bg = (b >> 8) & 0xffu, bb = b & 0xffu;
-    uint32_t r = (uint32_t)lroundf((float)ar * factor + (float)br * inv);
-    uint32_t g = (uint32_t)lroundf((float)ag * factor + (float)bg * inv);
-    uint32_t bl = (uint32_t)lroundf((float)ab * factor + (float)bb * inv);
-    if (r > 255u) r = 255u;
-    if (g > 255u) g = 255u;
-    if (bl > 255u) bl = 255u;
-    return (r << 16) | (g << 8) | bl;
+static void bar_w_exec_cb(void *obj, int32_t v) {
+    lv_obj_set_width((lv_obj_t *)obj, v);
 }
 
 static tile_mode_t detect_mode(const ui_tile_t *t) {
@@ -134,9 +128,13 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
     ctx->vertical = t->vertical;
     lv_obj_set_height(ctx->root, h);
 
+    int32_t stroke = ui_S(sc, 2.5f);
+    if (stroke < 2) stroke = 2;
+
     ctx->halo = NULL;
     ctx->bubble = NULL;
     ctx->icon_lbl = NULL;
+    ctx->spinner = NULL;
     ctx->name_lbl = NULL;
     ctx->val_lbl = NULL;
     ctx->unit_lbl = NULL;
@@ -144,6 +142,8 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
     ctx->spark = NULL;
     ctx->bar_track = NULL;
     ctx->bar_fill = NULL;
+    ctx->bar_visible = false;
+    ctx->bar_target_w = 0;
 
     if (ctx->mode == TILE_MODE_LAMP) {
         int32_t bulb_sz = ui_S(sc, 34.0f);
@@ -162,6 +162,8 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
         lv_obj_set_size(bulb_box, bulb_sz, bulb_sz);
         ctx->icon_lbl = ui_make_label(bulb_box, "", ui_font_icon(32.0f), UI_COL_MUTED);
         lv_obj_center(ctx->icon_lbl);
+        ctx->spinner = ui_spinner_create(bulb_box, ui_S(sc, 26.0f), stroke);
+        lv_obj_center(ctx->spinner);
 
         int32_t tx = t->vertical ? ui_S(sc, 12.0f) : ui_S(sc, 58.0f);
         int32_t tw = w - tx - ui_S(sc, 12.0f);
@@ -244,7 +246,13 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
         ctx->unit_lbl = ui_make_label(vleft, "", ui_font_inter(13.5f, 500), UI_COL_MUTED);
         lv_obj_set_style_pad_bottom(ctx->unit_lbl, ui_S(sc, 3.0f), 0);
 
-        ctx->icon_lbl = ui_make_label(vrow, "", f->ico_16, t->accent);
+        int32_t ico_box_sz = ui_S(sc, 20.0f);
+        lv_obj_t *ico_box = make_nonclick_box(vrow);
+        lv_obj_set_size(ico_box, ico_box_sz, ico_box_sz);
+        ctx->icon_lbl = ui_make_label(ico_box, "", f->ico_16, t->accent);
+        lv_obj_center(ctx->icon_lbl);
+        ctx->spinner = ui_spinner_create(ico_box, ui_S(sc, 18.0f), stroke);
+        lv_obj_center(ctx->spinner);
         return;
     }
 
@@ -257,6 +265,8 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
         lv_obj_set_style_radius(ctx->bubble, bsz / 2, 0);
         ctx->icon_lbl = ui_make_label(ctx->bubble, "", f->ico_17, UI_COL_MUTED);
         lv_obj_center(ctx->icon_lbl);
+        ctx->spinner = ui_spinner_create(ctx->bubble, ui_S(sc, 18.0f), stroke);
+        lv_obj_center(ctx->spinner);
 
         int32_t tw = w - 2 * pad;
         lv_obj_t *nv = make_nonclick_box(ctx->root);
@@ -281,6 +291,8 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
     lv_obj_set_style_radius(ctx->bubble, bsz / 2, 0);
     ctx->icon_lbl = ui_make_label(ctx->bubble, "", f->ico_20, UI_COL_MUTED);
     lv_obj_center(ctx->icon_lbl);
+    ctx->spinner = ui_spinner_create(ctx->bubble, ui_S(sc, 22.0f), stroke);
+    lv_obj_center(ctx->spinner);
 
     int32_t tx = pad + bsz + ui_S(sc, 11.0f);
     int32_t tw = w - tx - pad;
@@ -299,27 +311,49 @@ static void build_children(tile_ctx_t *ctx, const ui_tile_t *t) {
 
 static void apply_tile(tile_ctx_t *ctx, const ui_tile_t *t) {
     bool lit = t->on && t->available;
+    const char *err_msg = (t->action_msg && t->action_msg[0] != '\0') ? t->action_msg : "Failed";
     ctx->enabled = t->tappable && t->available;
     if (t->card >= 0) {
         ctx->card = t->card;
     }
 
+    ui_action_apply_card_border(ctx->root, t->action,
+                                UI_COL_BRIGHT, UI_OPA_CARD,
+                                UI_COL_BRIGHT, UI_OPA_BORDER);
     ui_tile_glow_update(ctx->root, lit, t->accent, 77, false, 0.0f, 0.0f, 0.0f, UI_RADIUS_LOGICAL);
 
     if (ctx->mode == TILE_MODE_GRAPH) {
         ui_set_label_text(ctx->name_lbl, t->name);
-        bool has_badge = t->badge && t->badge[0] != '\0';
-        lv_obj_set_hidden(ctx->badge_lbl, !has_badge);
-        if (has_badge) {
-            ui_set_label_text(ctx->badge_lbl, t->badge);
-            lv_obj_set_style_text_color(ctx->badge_lbl, ui_color(t->badge_color), 0);
-        }
         ui_set_label_text(ctx->val_lbl, t->value);
         lv_obj_set_style_text_color(ctx->val_lbl,
                                     ui_color(t->available ? UI_COL_TEXT : UI_COL_FAINT), 0);
         ui_set_label_text(ctx->unit_lbl, t->unit);
-        ui_set_label_text(ctx->icon_lbl, t->icon);
-        lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(t->accent), 0);
+
+        if (t->action == UI_ACTION_ERROR) {
+            ui_spinner_set_active(ctx->spinner, false, UI_COL_TEXT);
+            lv_obj_set_hidden(ctx->icon_lbl, false);
+            ui_set_label_text(ctx->icon_lbl, UI_MDI_ERROR);
+            lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(UI_COL_BAD), 0);
+            lv_obj_set_hidden(ctx->badge_lbl, false);
+            ui_set_label_text(ctx->badge_lbl, err_msg);
+            lv_obj_set_style_text_color(ctx->badge_lbl, ui_color(ui_error_text_color()), 0);
+        } else {
+            bool has_badge = t->badge && t->badge[0] != '\0';
+            lv_obj_set_hidden(ctx->badge_lbl, !has_badge);
+            if (has_badge) {
+                ui_set_label_text(ctx->badge_lbl, t->badge);
+                lv_obj_set_style_text_color(ctx->badge_lbl, ui_color(t->badge_color), 0);
+            }
+            ui_set_label_text(ctx->icon_lbl, t->icon);
+            lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(t->accent), 0);
+            if (t->action == UI_ACTION_BUSY) {
+                lv_obj_set_hidden(ctx->icon_lbl, true);
+                ui_spinner_set_active(ctx->spinner, true, lit ? t->accent : UI_COL_TEXT);
+            } else {
+                ui_spinner_set_active(ctx->spinner, false, UI_COL_TEXT);
+                lv_obj_set_hidden(ctx->icon_lbl, false);
+            }
+        }
 
         ui_curve_style_t cs = {
             .stroke_a = t->accent,
@@ -337,32 +371,74 @@ static void apply_tile(tile_ctx_t *ctx, const ui_tile_t *t) {
     lv_obj_set_style_text_color(ctx->name_lbl,
                                 ui_color(t->available ? UI_COL_TEXT : UI_COL_FAINT), 0);
 
-    ui_set_label_text(ctx->val_lbl, t->value);
-    ui_rgb_t val_col = lit ? mix_rgb(t->accent, UI_COL_BRIGHT, 0.55f) : UI_COL_MUTED;
-    lv_obj_set_style_text_color(ctx->val_lbl, ui_color(val_col), 0);
+    if (t->action == UI_ACTION_ERROR) {
+        ui_spinner_set_active(ctx->spinner, false, UI_COL_TEXT);
+        lv_obj_set_hidden(ctx->icon_lbl, false);
+        ui_set_label_text(ctx->icon_lbl, UI_MDI_ERROR);
+        lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(UI_COL_BAD), 0);
+        ui_set_label_text(ctx->val_lbl, err_msg);
+        lv_obj_set_style_text_color(ctx->val_lbl, ui_color(ui_error_text_color()), 0);
+        if (ctx->mode == TILE_MODE_LAMP) {
+            ui_tile_glow_update(ctx->halo, true, UI_COL_BAD, 70, true, 0.5f, 0.5f, 0.45f, 31.0f);
+        } else if (ctx->bubble) {
+            lv_obj_set_style_bg_color(ctx->bubble, ui_color(UI_COL_BAD), 0);
+            lv_obj_set_style_bg_opa(ctx->bubble, 0x38, 0);
+        }
+    } else {
+        ui_set_label_text(ctx->val_lbl, t->value);
+        ui_rgb_t val_col = lit ? ui_mix_rgb(t->accent, UI_COL_BRIGHT, 0.45f) : UI_COL_MUTED;
+        lv_obj_set_style_text_color(ctx->val_lbl, ui_color(val_col), 0);
 
-    ui_set_label_text(ctx->icon_lbl, t->icon);
-    if (ctx->mode == TILE_MODE_LAMP) {
-        ui_rgb_t ico_col = !t->available ? UI_COL_FAINT : (lit ? t->accent : UI_COL_MUTED);
-        lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(ico_col), 0);
-        ui_tile_glow_update(ctx->halo, lit, t->accent, 115, true, 0.5f, 0.5f, 0.45f, 31.0f);
-    } else if (ctx->bubble) {
-        lv_obj_set_style_bg_color(ctx->bubble, ui_color(lit ? t->accent : UI_COL_BRIGHT), 0);
-        lv_obj_set_style_bg_opa(ctx->bubble, lit ? 56 : UI_OPA_WELL, 0);
-        lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(lit ? t->accent : UI_COL_MUTED), 0);
+        ui_set_label_text(ctx->icon_lbl, t->icon);
+        if (ctx->mode == TILE_MODE_LAMP) {
+            ui_rgb_t ico_col = !t->available ? UI_COL_FAINT : (lit ? t->accent : UI_COL_MUTED);
+            lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(ico_col), 0);
+            ui_tile_glow_update(ctx->halo, lit, t->accent, 115, true, 0.5f, 0.5f, 0.45f, 31.0f);
+        } else if (ctx->bubble) {
+            lv_obj_set_style_bg_color(ctx->bubble, ui_color(lit ? t->accent : UI_COL_BRIGHT), 0);
+            lv_obj_set_style_bg_opa(ctx->bubble, lit ? 56 : UI_OPA_WELL, 0);
+            lv_obj_set_style_text_color(ctx->icon_lbl, ui_color(lit ? t->accent : UI_COL_MUTED), 0);
+        }
+
+        if (t->action == UI_ACTION_BUSY) {
+            lv_obj_set_hidden(ctx->icon_lbl, true);
+            ui_spinner_set_active(ctx->spinner, true, lit ? t->accent : UI_COL_TEXT);
+        } else {
+            ui_spinner_set_active(ctx->spinner, false, UI_COL_TEXT);
+            lv_obj_set_hidden(ctx->icon_lbl, false);
+        }
     }
 
     if (ctx->bar_track && ctx->bar_fill) {
         bool show_bar = lit && t->level >= 0.0f;
-        lv_obj_set_hidden(ctx->bar_track, !show_bar);
         if (show_bar) {
             float lvl = t->level;
             if (lvl < 0.0f) lvl = 0.0f;
             if (lvl > 1.0f) lvl = 1.0f;
             int32_t track_w = ctx->width - 2 * ui_S(ui_scale(), 12.0f);
-            lv_obj_set_width(ctx->bar_fill, (int32_t)lroundf((float)track_w * lvl));
+            int32_t target_w = (int32_t)lroundf((float)track_w * lvl);
+            lv_obj_set_hidden(ctx->bar_track, false);
             lv_obj_set_style_bg_color(ctx->bar_fill, ui_color(t->accent), 0);
+            if (ctx->bar_visible) {
+                if (target_w != ctx->bar_target_w) {
+                    int32_t cur_w = lv_obj_get_style_width(ctx->bar_fill, LV_PART_MAIN);
+                    lv_anim_delete(ctx->bar_fill, bar_w_exec_cb);
+                    if (cur_w != target_w) {
+                        ui_start_ease_anim(ctx->bar_fill, bar_w_exec_cb, cur_w, target_w, 160);
+                    }
+                    ctx->bar_target_w = target_w;
+                }
+            } else {
+                lv_anim_delete(ctx->bar_fill, bar_w_exec_cb);
+                lv_obj_set_width(ctx->bar_fill, target_w);
+                ctx->bar_target_w = target_w;
+            }
+        } else {
+            lv_anim_delete(ctx->bar_fill, bar_w_exec_cb);
+            lv_obj_set_hidden(ctx->bar_track, true);
+            ctx->bar_target_w = 0;
         }
+        ctx->bar_visible = show_bar;
     }
 }
 

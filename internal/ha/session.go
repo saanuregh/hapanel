@@ -33,6 +33,11 @@ type historyReq struct {
 	asked []string
 }
 
+type pendingAction struct {
+	wsID     uint64
+	actionID uint64
+}
+
 type pendingPing struct {
 	id   uint64
 	sent time.Time
@@ -60,6 +65,7 @@ type session struct {
 	artRequested          map[string]string
 	artWanted             []artRequest
 	historyRequests       []historyReq
+	pendingActions        []pendingAction
 	pendingPing           *pendingPing
 }
 
@@ -229,6 +235,18 @@ func (s *session) handleResult(id uint64, msg map[string]any, updates func(Updat
 		} else {
 			fmt.Fprintf(os.Stderr, "hapanel: history request %d failed: %s\n", id, errorText(msg))
 		}
+		return
+	}
+
+	if idx := slices.IndexFunc(s.pendingActions, func(a pendingAction) bool { return a.wsID == id }); idx >= 0 {
+		pa := s.pendingActions[idx]
+		s.pendingActions = swapRemove(s.pendingActions, idx)
+		var errMsg string
+		if !success {
+			errMsg = errorText(msg)
+			fmt.Fprintf(os.Stderr, "hapanel: request %d failed: %s\n", id, errMsg)
+		}
+		emitActionResult(updates, pa.actionID, success, errMsg)
 		return
 	}
 
@@ -480,74 +498,6 @@ func (s *session) isMediaCardEntity(entityID string) bool {
 	return s.hasCard(func(c dashboard.Card) bool {
 		return c.Kind == dashboard.CardMedia && c.Media != nil && c.Media.EntityID == entityID
 	})
-}
-
-func (s *session) command(cmd Command) {
-	if !s.authenticated {
-		fmt.Fprintf(os.Stderr, "hapanel: not connected, dropped command %v\n", cmd.Kind)
-		return
-	}
-	switch cmd.Kind {
-	case CommandTap:
-		s.tap(cmd.Generation, cmd.Page, cmd.Section, cmd.Card)
-	case CommandCall:
-		if !Allowed(cmd.EntityID, cmd.Service) ||
-			!DataAllowed(cmd.EntityID, cmd.Service, cmd.Data) ||
-			!s.inLayout(cmd.EntityID) {
-			fmt.Fprintf(os.Stderr, "hapanel: refused %s on %s\n", cmd.Service, cmd.EntityID)
-			return
-		}
-		domain := Domain(cmd.EntityID)
-		target := map[string]any{"entity_id": cmd.EntityID}
-		s.request(func(id uint64) map[string]any {
-			return msgCallService(id, domain, cmd.Service, target, cmd.Data)
-		})
-	case CommandHistory:
-		if s.inLayout(cmd.EntityID) {
-			hours := max(uint32(1), min(cmd.Hours, 24*7))
-			s.requestHistory([]string{cmd.EntityID}, hours)
-		}
-	case CommandCalendarWindow:
-		s.calendarWindow(cmd.Start, cmd.End)
-	}
-}
-
-func (s *session) tap(generation uint64, page, section, card int) {
-	if generation != *s.layoutGeneration {
-		fmt.Fprintf(os.Stderr,
-			"hapanel: dropped a tap on %d/%d/%d for layout %d; the current one is %d\n",
-			page, section, card, generation, *s.layoutGeneration)
-		return
-	}
-	if s.layout == nil || page < 0 || page >= len(s.layout.Pages) {
-		return
-	}
-	p := s.layout.Pages[page]
-	if section < 0 || section >= len(p.Sections) {
-		return
-	}
-	sec := p.Sections[section]
-	if card < 0 || card >= len(sec.Cards) {
-		return
-	}
-	c := sec.Cards[card]
-	if c.Kind != dashboard.CardTile || c.Tile == nil {
-		return
-	}
-	tile := c.Tile
-	switch tile.Action.Kind {
-	case dashboard.TapActionToggle:
-		target := map[string]any{"entity_id": tile.EntityID}
-		s.request(func(id uint64) map[string]any {
-			return msgCallService(id, "homeassistant", "toggle", target, nil)
-		})
-	case dashboard.TapActionCall:
-		act := tile.Action
-		s.request(func(id uint64) map[string]any {
-			return msgCallService(id, act.Domain, act.Service, act.Target, act.Data)
-		})
-	case dashboard.TapActionNone, dashboard.TapActionMoreInfo:
-	}
 }
 
 func (s *session) ping(now time.Time) {

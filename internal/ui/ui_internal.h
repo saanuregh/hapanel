@@ -35,8 +35,11 @@
 #define UI_OPA_LINE         0x14
 #define UI_OPA_BORDER       0x18
 #define UI_OPA_CARD         0x1a
-#define UI_OPA_PRESSED      0x4c
-#define UI_OPA_PRESSED_BDR  0x66
+#define UI_OPA_PRESSED      0x3a
+#define UI_OPA_PRESSED_BDR  0x68
+#define UI_OPA_BUSY_BDR     0x36
+#define UI_OPA_ERR_BG       0x22
+#define UI_OPA_ERR_BDR      0xb0
 #define UI_OPA_TRACK        0x26
 #define UI_OPA_HANDLE       0x30
 
@@ -47,11 +50,16 @@
 #define UI_STRIP_LOGICAL    36.0f
 
 /* MDI UTF-8 glyphs used by chrome */
-#define UI_MDI_ALERT        "\xF3\xB0\x96\xAA" /* U+F05AA */
+#define UI_MDI_ALERT        "\xF3\xB0\x96\xAA" /* U+F05AA wifi-off */
+#define UI_MDI_ERROR        "\xF3\xB0\x80\xA8" /* U+F0028 alert-circle */
 
 /* Scaling helper: logical px -> device px */
 static inline int32_t ui_S(float scale, float logical) {
     return (int32_t)lroundf(logical * scale);
+}
+
+static inline int32_t ui_hairline_w(float scale) {
+    return (int32_t)fmaxf(1.0f, scale * 0.6f);
 }
 
 static inline lv_color_t ui_color(ui_rgb_t rgb) {
@@ -113,6 +121,16 @@ lv_font_t *ui_font_icon(float logical_px);
 /* Shared widget helpers (theme.c) */
 void ui_set_scrollable(lv_obj_t *obj, bool scrollable);
 void ui_set_press_feedback(lv_obj_t *obj);
+void ui_set_press_opa_feedback(lv_obj_t *obj);
+ui_rgb_t ui_mix_rgb(ui_rgb_t a, ui_rgb_t b, float factor);
+ui_rgb_t ui_error_text_color(void);
+lv_obj_t *ui_spinner_create(lv_obj_t *parent, int32_t size, int32_t stroke_px);
+void ui_spinner_set_active(lv_obj_t *arc, bool active, ui_rgb_t color);
+void ui_start_ease_anim(void *var, lv_anim_exec_xcb_t cb,
+                        int32_t from, int32_t to, uint32_t ms);
+void ui_action_apply_card_border(lv_obj_t *card, ui_action_state_t action,
+                                 ui_rgb_t rest_bg, lv_opa_t rest_bg_opa,
+                                 ui_rgb_t rest_bdr, lv_opa_t rest_bdr_opa);
 lv_obj_t *ui_make_card(lv_obj_t *parent, int32_t w, int32_t h);
 lv_obj_t *ui_make_label(lv_obj_t *parent, const char *text, const lv_font_t *font, ui_rgb_t rgb);
 void ui_set_label_text(lv_obj_t *label, const char *text);
@@ -226,5 +244,21 @@ void ui_stats_page_update(lv_obj_t *obj, const ui_stat_tile_t *tiles, int count)
 lv_obj_t *ui_sheet_create(lv_obj_t *parent);
 void ui_sheet_update(lv_obj_t *obj, bool open, const ui_sheet_t *s);
 void ui_sheet_tick_motion(lv_obj_t *obj, float motion_t);
+
+/* Sheet controls & info builders (sheet_controls.c, sheet_parts.c, sheet_weather.c) */
+typedef struct ui_sheet_controls ui_sheet_controls_t;
+
+ui_sheet_controls_t *ui_sheet_controls_build(lv_obj_t *parent, int32_t width,
+                                             lv_obj_t *big_val_lbl,
+                                             const ui_sheet_t *s);
+void ui_sheet_controls_update(ui_sheet_controls_t *ctrl, const ui_sheet_t *s);
+bool ui_sheet_controls_is_pressing(const ui_sheet_controls_t *ctrl);
+void ui_sheet_controls_stop_anims(ui_sheet_controls_t *ctrl);
+void ui_sheet_controls_free(ui_sheet_controls_t *ctrl);
+
+void ui_sheet_build_history(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
+void ui_sheet_build_weather(lv_obj_t *parent, int32_t width, const ui_sheet_t *s,
+                            lv_obj_t **out_sky);
+void ui_sheet_build_details(lv_obj_t *parent, int32_t width, const ui_sheet_t *s);
 
 #endif /* HAPANEL_UI_INTERNAL_H */

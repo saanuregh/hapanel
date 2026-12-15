@@ -25,6 +25,7 @@ const (
 // Command is an instruction sent from the view to the HA WebSocket loop.
 type Command struct {
 	Kind       CommandKind
+	ActionID   uint64
 	Generation uint64
 	Page       int
 	Section    int
@@ -49,6 +50,7 @@ const (
 	UpdateCalendarEvents
 	UpdateTodoItems
 	UpdateArt
+	UpdateActionResult
 )
 
 // ConnectionKind describes the lifecycle state of the WebSocket connection.
@@ -88,6 +90,9 @@ type Update struct {
 	Items        map[string]any
 	ArtURL       string
 	ArtBytes     []byte
+	ActionID     uint64
+	ActionOK     bool
+	ActionErr    string
 }
 
 // Timing controls heartbeat, reconnect backoff, and periodic history refresh intervals.
@@ -222,16 +227,16 @@ func Run(ctx context.Context, cfg ClientConfig, cmds <-chan Command, onUpdate fu
 			Kind:       UpdateConnection,
 			Connection: ConnectionState{Kind: ConnectionRetrying, Seconds: seconds},
 		})
-		if !waitBackoff(ctx, backoff, cmds) {
+		if !waitBackoff(ctx, backoff, cmds, onUpdate) {
 			return
 		}
 		backoff = min(backoff*2, timing.BackoffMax)
 	}
 }
 
-// waitBackoff sleeps for delay while draining and dropping commands.
+// waitBackoff sleeps for delay while draining commands, failing any tracked actions.
 // Returns false if ctx is canceled or cmds closes.
-func waitBackoff(ctx context.Context, delay time.Duration, cmds <-chan Command) bool {
+func waitBackoff(ctx context.Context, delay time.Duration, cmds <-chan Command, onUpdate func(Update)) bool {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for {
@@ -245,6 +250,7 @@ func waitBackoff(ctx context.Context, delay time.Duration, cmds <-chan Command) 
 				return false
 			}
 			fmt.Fprintf(os.Stderr, "hapanel: not connected, dropped command %v\n", cmd.Kind)
+			emitActionResult(onUpdate, cmd.ActionID, false, "Offline")
 		}
 	}
 }
@@ -258,7 +264,14 @@ func runConnection(
 	cmds <-chan Command,
 	onUpdate func(Update),
 	backoff *time.Duration,
-) connEnd {
+) (res connEnd) {
+	defer func() {
+		reason := "Disconnected"
+		if res.kind == connEndAuthFailed {
+			reason = "Auth failed"
+		}
+		sess.failPendingActions(reason, onUpdate)
+	}()
 	// A server that accepts the socket but never finishes auth counts as dead, like a lost pong.
 	handshakeDeadline := time.Now().Add(timing.PingEvery + timing.PongTimeout)
 	dialCtx, dialCancel := context.WithDeadline(ctx, handshakeDeadline)
@@ -372,7 +385,7 @@ func runConnection(
 			if !ok {
 				return connEnd{kind: connEndStopped}
 			}
-			sess.command(cmd)
+			sess.command(cmd, onUpdate)
 
 		case <-historyCh:
 			sess.requestTrends()

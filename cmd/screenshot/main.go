@@ -250,6 +250,12 @@ func main() {
 	panel.Advance(500)
 	ctrl.Tick(nowVal)
 
+	drainCmds := func() {
+		for len(cmds) > 0 {
+			<-cmds
+		}
+	}
+
 	switch {
 	case sheetSpec == "weather":
 		ctrl.HandleEvent(view.Event{Kind: view.EventHold, Page: 0, Section: 0, Card: 0})
@@ -285,6 +291,37 @@ func main() {
 				Value:   parts[4],
 			})
 		}
+	case sheetSpec == "demo-actions-home":
+		drainCmds()
+		ctrl.HandleEvent(view.Event{Kind: view.EventTap, Page: 0, Section: 1, Card: 0})
+		ctrl.HandleEvent(view.Event{Kind: view.EventTap, Page: 0, Section: 1, Card: 1})
+		ctrl.HandleEvent(view.Event{Kind: view.EventTap, Page: 0, Section: 1, Card: 3})
+		_, _, c3 := <-cmds, <-cmds, <-cmds
+		nowVal = nowVal.Add(300 * time.Millisecond)
+		ctrl.Tick(nowVal)
+		ctrl.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: c3.ActionID, ActionOK: false, ActionErr: "Device unreachable"})
+	case sheetSpec == "demo-actions-media":
+		ctrl.ShowPage(1)
+		panel.Advance(300)
+		drainCmds()
+		ctrl.HandleEvent(view.Event{Kind: view.EventCardAction, Page: 1, Section: 0, Card: 0, Name: "media", Value: "media_play_pause"})
+		ctrl.HandleEvent(view.Event{Kind: view.EventCardAction, Page: 1, Section: 0, Card: 3, Name: "done", Value: "1"})
+		ctrl.HandleEvent(view.Event{Kind: view.EventCardAction, Page: 1, Section: 0, Card: 3, Name: "done", Value: "2"})
+		_, _, c3 := <-cmds, <-cmds, <-cmds
+		nowVal = nowVal.Add(300 * time.Millisecond)
+		ctrl.Tick(nowVal)
+		ctrl.Apply(ha.Update{Kind: ha.UpdateActionResult, ActionID: c3.ActionID, ActionOK: false, ActionErr: "Failed"})
+	case sheetSpec == "demo-actions-sheet":
+		ctrl.HandleEvent(view.Event{Kind: view.EventHold, Page: 0, Section: 1, Card: 0})
+		ctrl.Apply(ha.Update{Kind: ha.UpdateHistory, History: history})
+		panel.Advance(300)
+		drainCmds()
+		ctrl.HandleEvent(view.Event{Kind: view.EventSheetToggle})
+		ctrl.HandleEvent(view.Event{Kind: view.EventSheetLevel, Level: 0.71})
+		ctrl.HandleEvent(view.Event{Kind: view.EventSheetSwatch, Index: 5})
+		drainCmds()
+		nowVal = nowVal.Add(300 * time.Millisecond)
+		ctrl.Tick(nowVal)
 	case sheetSpec != "":
 		ctrl.HandleEvent(view.Event{Kind: view.EventHoldEntity, Name: sheetSpec})
 		ctrl.Apply(ha.Update{Kind: ha.UpdateHistory, History: history})

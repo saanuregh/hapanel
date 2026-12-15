@@ -14,7 +14,7 @@ var groupSwitchDomains = []string{"light", "switch", "fan", "input_boolean"}
 // buildGroupCard turns a grouped stack or grid of tiles into one GroupView:
 // the first switch heads it, a lone graph is its headline, further switches
 // are toggles, and the rest are stats (each drawing its own graph when >1).
-func (c *Controller) buildGroupCard(sec *dashboard.Section, cardIndices []int) CardView {
+func (c *Controller) buildGroupCard(page, section int, sec *dashboard.Section, cardIndices []int) CardView {
 	var tiles []*dashboard.Tile
 	for _, idx := range cardIndices {
 		card := sec.Cards[idx]
@@ -22,7 +22,7 @@ func (c *Controller) buildGroupCard(sec *dashboard.Section, cardIndices []int) C
 			tiles = append(tiles, card.Tile)
 		}
 	}
-	data := c.buildTiles(sec, cardIndices)
+	data := c.buildTiles(page, section, sec, cardIndices)
 
 	isSwitch := func(at int) bool {
 		return slices.Contains(groupSwitchDomains, ha.Domain(tiles[at].EntityID))
