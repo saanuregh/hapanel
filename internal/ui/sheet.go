@@ -22,6 +22,8 @@ type sheetUIState struct {
 	openAt         time.Time
 	entityKey      string
 	scroll         *ui.ScrollState
+	slideAnim      *ui.Animated
+	scrimAnim      *ui.Animated
 	sliderPressing bool
 	sliderDragged  float32
 }
@@ -36,6 +38,8 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 		p.sheet.open = false
 		p.sheet.sliderPressing = false
 		p.sheet.entityKey = ""
+		p.sheet.slideAnim = nil
+		p.sheet.scrimAnim = nil
 		p.sheet.scroll.ScrollTo(0, 0)
 		return wasOpen
 	}
@@ -43,6 +47,8 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 	structureChanged := !wasOpen || key != p.sheet.entityKey
 	if !wasOpen {
 		p.sheet.openAt = now
+		p.sheet.slideAnim = nil
+		p.sheet.scrimAnim = nil
 		p.sheet.scroll.ScrollTo(0, 0)
 		p.sheet.sliderPressing = false
 	} else if key != p.sheet.entityKey {
@@ -59,21 +65,17 @@ func (p *Panel) sheetAnimating(now time.Time) bool {
 	if !p.sheet.open {
 		return false
 	}
+	if p.sheet.slideAnim != nil || p.sheet.scrimAnim != nil {
+		if p.sheet.slideAnim != nil && !p.sheet.slideAnim.Settled() {
+			return true
+		}
+		if p.sheet.scrimAnim != nil && !p.sheet.scrimAnim.Settled() {
+			return true
+		}
+		return false
+	}
 	elapsed := now.Sub(p.sheet.openAt)
 	return elapsed >= 0 && elapsed < sheetSlideDuration
-}
-
-func (p *Panel) sheetTransition() (scrimAlpha, slideOffset float32) {
-	elapsed := p.animNow().Sub(p.sheet.openAt)
-	scrimT := float32(1)
-	slideT := float32(1)
-	if elapsed < sheetScrimDuration {
-		scrimT = ui.EaseOut(clamp01(float32(elapsed) / float32(sheetScrimDuration)))
-	}
-	if elapsed < sheetSlideDuration {
-		slideT = ui.EaseOut(clamp01(float32(elapsed) / float32(sheetSlideDuration)))
-	}
-	return (153.0 / 255.0) * scrimT, 48.0 * (1.0 - slideT)
 }
 
 func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
@@ -85,10 +87,33 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 		winW, winH := p.resolveSize(sizeReader)
 		kind := p.sheet.data.Kind
 
-		if !p.headless && p.sheetAnimating(p.animNow()) {
+		// Drive the scrim fade and bottom-drawer lift with MyGo's compositor-only
+		// LiveOpacity / LivePose + Animated values so the open animation triggers
+		// zero layout, zero restyle, zero curve cache invalidation, and zero clip
+		// mask re-rasterization on the GPU.
+		scrimOpa := ui.NewAnimated(0, ui.Animation{Duration: sheetScrimDuration, Ease: ui.EaseOut})
+		slideY := ui.NewAnimated(48, ui.Animation{Duration: sheetSlideDuration, Ease: ui.EaseOut})
+		p.sheet.scrimAnim = scrimOpa
+		p.sheet.slideAnim = slideY
+		ui.OnCleanup(func() {
+			if p.sheet.scrimAnim == scrimOpa {
+				p.sheet.scrimAnim = nil
+			}
+			if p.sheet.slideAnim == slideY {
+				p.sheet.slideAnim = nil
+			}
+		})
+		if p.headless {
+			scrimOpa.Set(1)
+			slideY.Set(0)
+		} else {
+			// Start on the next vsync frame after Frame 1 completes cold sheet
+			// layout, text shaping, and glyph atlas uploads so the slide starts
+			// smoothly at t=0 without a first-frame jump.
 			ui.OnFrame(func(ui.Frame) bool {
-				bump(&p.sheetAnimVer)
-				return p.sheetAnimating(p.animNow())
+				scrimOpa.Set(1)
+				slideY.Set(0)
+				return false
 			})
 		}
 
@@ -102,11 +127,6 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 					style.Position(style.Absolute),
 					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 					style.Justify(style.End), style.Align(style.Stretch),
-					style.Background(func() style.Color {
-						_ = p.sheetAnimVer.Get()
-						alpha, _ := p.sheetTransition()
-						return colScrim.Alpha(alpha)
-					}),
 				).Modal()
 
 			// Touching anywhere inside the modal sheet resets the idle/backlight timer.
@@ -128,6 +148,15 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 			})
 
 			scrim.Children(func() {
+				// Full-bleed dark scrim faded purely via LiveOpacity behind the drawer's
+				// rounded top corners.
+				ui.Box().Key("sheet-scrim-fill").Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+					style.Background(colScrim.Alpha(153.0/255.0)),
+					ui.LiveOpacity(scrimOpa),
+				).PassThrough(true)
+
 				// Click-catcher filling the scrim above the drawer so tapping outside
 				// closes on click release without leaking the tap to cards underneath.
 				backdrop := ui.Box().Key("sheet-backdrop").Style(
@@ -138,32 +167,32 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 					p.closeSheetFromUI()
 				})
 
-				// Use style.Top (integer layout offset) rather than LivePose so the
-				// sheet's children stay untransformed and opaque occlusion culling
-				// stays active during the 180ms open slide (~3.5x faster on CPU DRM).
+				// Keep Overflow(Clip) off drawer itself and place the rounded clip solely
+				// on sheet-scroll (without top Margin cutting the 28px corners) so the GPU
+				// evaluates the rounded clip analytically in the shader instead of
+				// CPU-rasterizing a window-sized mask texture every frame.
 				drawer := ui.Column().Key("sheet-panel").
 					Style(
 						style.Width(winW),
 						style.MaxHeight(maxPanelH),
-						style.Top(func() float32 {
-							_ = p.sheetAnimVer.Get()
-							_, offset := p.sheetTransition()
-							return offset
-						}),
 						style.Background(colSheet),
 						style.BorderWidth(1),
 						style.BorderColor(whiteAlpha(opaLine)),
-						style.Overflow(style.Clip),
 						style.Radius(28, 28, 0, 0),
+						ui.LivePose(ui.AnimatedPose{Y: slideY}),
 					)
 
 				drawer.Children(func() {
 					scroller := ui.ScrollView().Key("sheet-scroll").
 						TrackScroll(p.sheet.scroll).
-						Style(style.Width(winW), style.MaxHeight(maxPanelH-14), style.Margin(14, 0, 0, 0))
+						Style(
+							style.Width(style.Fill),
+							style.MaxHeight(maxPanelH-2),
+							style.Radius(27, 27, 0, 0),
+						)
 
 					scroller.Children(func() {
-						ui.Column().Style(style.Width(winW), style.Padding(0, padH, 36, padH), style.Gap(16)).Children(func() {
+						ui.Column().Style(style.Width(winW), style.Padding(14, padH, 36, padH), style.Gap(16)).Children(func() {
 							// 40x5 grab handle.
 							ui.Row().Style(style.Width(innerW), style.Height(5), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 								ui.Box().Style(style.Width(40), style.Height(5), style.Radius(2.5), style.Background(whiteAlpha(opaHandle)))
@@ -213,6 +242,8 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 func (p *Panel) closeSheetFromUI() {
 	p.sheet.open = false
 	p.sheet.sliderPressing = false
+	p.sheet.slideAnim = nil
+	p.sheet.scrimAnim = nil
 	bump(&p.sheetOpenVer)
 	bump(&p.sheetVer)
 	p.emit(view.Event{Kind: view.EventSheetClosed})

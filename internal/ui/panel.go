@@ -59,7 +59,6 @@ type Panel struct {
 	pageIdxSig     ui.Signal[int]
 	sheetOpenVer   ui.Signal[uint64]
 	sheetVer       ui.Signal[uint64]
-	sheetAnimVer   ui.Signal[uint64]
 	sheetSliderVer ui.Signal[uint64]
 	volSliderVer   ui.Signal[uint64]
 	hudVer         ui.Signal[uint64]
@@ -416,7 +415,6 @@ func (p *Panel) SetSheet(open bool, s view.SheetView) {
 		bump(&p.sheetOpenVer)
 	}
 	bump(&p.sheetVer)
-	bump(&p.sheetAnimVer)
 }
 
 func (p *Panel) SetMotion(lively, resting bool) {

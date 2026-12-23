@@ -25,6 +25,7 @@ func (p *Panel) buildSheetHistory(width float32, s view.SheetView) {
 		curve := s.Graph
 		accent := s.Accent
 		timeline := s.Timeline
+		var curveBuf curveCache
 
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
 			for i := 1; i <= 3; i++ {
@@ -34,13 +35,13 @@ func (p *Panel) buildSheetHistory(width float32, s view.SheetView) {
 			if hasGraph {
 				const padY float32 = 14
 				cr := ui.Rect{X: r.X, Y: r.Y + padY, W: r.W, H: r.H - 2*padY}
-				paintCurve(pt, cr, curve, curveStyle{
+				paintCurveCached(pt, cr, curve, curveStyle{
 					strokeA:     accent,
 					strokeB:     accent,
 					fillCol:     accent,
 					fillOpa:     72,
 					strokeWidth: 2.2,
-				}, &p.radial)
+				}, &p.radial, &curveBuf)
 			} else if !s.Loading && len(timeline) > 0 {
 				const padX float32 = 12
 				const barH float32 = 28

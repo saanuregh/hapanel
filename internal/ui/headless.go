@@ -50,9 +50,6 @@ func (p *Panel) Advance(ms uint32) {
 	if p.activeSpinners > 0 {
 		bump(&p.spinnerVer)
 	}
-	if p.sheet.open {
-		bump(&p.sheetAnimVer)
-	}
 	if p.volHUD.shown {
 		if p.volHUD.fadingOut && p.animNow().Sub(p.volHUD.animStart) >= hudExitDuration {
 			p.volHUD.shown = false
