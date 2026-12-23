@@ -231,6 +231,7 @@ func run(cfg config.Config, token string) error {
 
 	display := mygo.LinuxDisplay{
 		ScaleFactor: cfg.ScaleFactor,
+		GPU:         cfg.GPU,
 	}
 	return panel.RunApp(ctx, ctrl, display, func() {
 		sys.Notify("READY=1")

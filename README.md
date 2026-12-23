@@ -97,7 +97,8 @@ through process lists. Always pass a token file or use systemd `LoadCredential=h
 
 - **Software DRM (default, `hapanel`):** KMS dumb buffers with dirty-rect partial redraws and zero
   Mesa/GPU driver dependencies (`-tags mygo_drm` produces a 100% static binary).
-- **EGL DRM (`hapanel-egl` / `MYGO_GPU=1`):** OpenGL ES 3.0 + GBM scanout with identical rendering.
+- **EGL DRM (`hapanel-egl` / `--gpu` / `HAPANEL_GPU=1` / `gpu = true` / `MYGO_GPU=1`):** OpenGL ES
+  3.0 + GBM scanout with identical rendering.
 - **Scale factor:** Set via `--scale 2.5`, `HAPANEL_SCALE_FACTOR=2.5`, or `scale_factor = 2.5` in
   `config.toml`.
 

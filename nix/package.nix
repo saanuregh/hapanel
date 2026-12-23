@@ -4,6 +4,7 @@
   addDriverRunpath,
   libGL,
   libgbm,
+  libinput,
   mode ? "kiosk", # "kiosk" (static -tags mygo_drm) | "kiosk-egl" (dynamic purego GPU+DRM) | "desktop"
 }:
 let
@@ -63,6 +64,7 @@ buildGoModule {
       lib.makeLibraryPath [
         libGL
         libgbm
+        libinput
       ]
     } $out/bin/hapanel
   '';

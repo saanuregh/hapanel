@@ -66,6 +66,7 @@ type Config struct {
 	Haptics     DeviceSelect
 	Audio       *AudioConfig
 	ScaleFactor float64
+	GPU         bool
 	Warnings    []string
 }
 
@@ -95,6 +96,7 @@ type fileConfig struct {
 	Haptics     *string        `toml:"haptics"`
 	Audio       *fileAudio     `toml:"audio"`
 	ScaleFactor *float64       `toml:"scale_factor"`
+	GPU         *bool          `toml:"gpu"`
 }
 
 type fileBacklight struct {
@@ -124,6 +126,7 @@ type cliOverrides struct {
 	audioVolume      *int
 	audioMuteAtNight *bool
 	scaleFactor      *float64
+	gpu              *bool
 	help             bool
 	version          bool
 }
@@ -366,6 +369,20 @@ func Load(
 		scaleFactor = v
 	}
 
+	envGPU, err := parseEnv(getenv, "HAPANEL_GPU", parseBool)
+	if err != nil {
+		return CLIAction{}, err
+	}
+	gpu := false
+	switch {
+	case cli.gpu != nil:
+		gpu = *cli.gpu
+	case envGPU != nil:
+		gpu = *envGPU
+	case fileCfg.GPU != nil:
+		gpu = *fileCfg.GPU
+	}
+
 	envDay, err := parseEnv(getenv, "HAPANEL_DAY_BRIGHTNESS", parsePercent)
 	if err != nil {
 		return CLIAction{}, err
@@ -472,6 +489,7 @@ func Load(
 			Haptics:     haptics,
 			Audio:       audio,
 			ScaleFactor: scaleFactor,
+			GPU:         gpu,
 			Warnings:    warnings,
 		},
 	}, nil
