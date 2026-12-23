@@ -7,11 +7,11 @@ LDFLAGS := -s -w -X github.com/saanuregh/hapanel/internal/config.Version=$(VERSI
 
 build:
 	mkdir -p $(BUILD)
-	CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o $(BUILD)/hapanel ./cmd/hapanel
+	CGO_ENABLED=0 go build -tags "mygo_nowebview mygo_noinspector" -ldflags="$(LDFLAGS)" -o $(BUILD)/hapanel ./cmd/hapanel
 
 build-drm:
 	mkdir -p $(BUILD)
-	CGO_ENABLED=0 go build -tags mygo_drm -ldflags="$(LDFLAGS)" -o $(BUILD)/hapanel-drm ./cmd/hapanel
+	CGO_ENABLED=0 go build -tags "mygo_drm mygo_nowebview mygo_noinspector" -ldflags="$(LDFLAGS)" -o $(BUILD)/hapanel-drm ./cmd/hapanel
 
 screenshot:
 	mkdir -p $(BUILD)

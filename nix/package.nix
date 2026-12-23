@@ -36,10 +36,14 @@ buildGoModule {
     ];
   };
 
-  vendorHash = "sha256-3l3GQGMrkG24CDRCaAN7W7duEc+Y7nGLPLgFB+VtFJY=";
+  vendorHash = "sha256-UtFyrmeip1gRUyX6Aehx4rqNz/lxsxeB8EL/Xhqp6XM=";
 
   env.CGO_ENABLED = "0";
-  tags = lib.optionals isStatic [ "mygo_drm" ];
+  tags = [
+    "mygo_nowebview"
+    "mygo_noinspector"
+  ]
+  ++ lib.optionals isStatic [ "mygo_drm" ];
 
   nativeBuildInputs = lib.optionals isEGL [ addDriverRunpath ];
 
