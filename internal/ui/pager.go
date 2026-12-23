@@ -172,7 +172,7 @@ func (p *Panel) buildPageSlot(pageIdx int, pageW, pagerH float32) {
 			s.Width(pageW),
 			s.Padding(marginLogical),
 			s.Gap(6),
-			s.Opacity(func() float32 {
+			ui.LiveOpacity(func() float32 {
 				_ = p.statusVer.Get()
 				if p.status != "" {
 					return 140.0 / 255.0

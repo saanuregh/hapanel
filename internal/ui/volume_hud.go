@@ -160,16 +160,17 @@ func (p *Panel) buildVolumeHUDOverlay(sizeReader ui.Reader[ui.Size]) {
 				Style(
 					s.Position(s.Absolute),
 					s.Left((winW-hudW)/2),
-					s.Top(func() float32 {
-						_ = p.hudAnimVer.Get()
-						_, ty, _ := p.hudTransition()
-						return y + ty
-					}),
+					s.Top(y),
 					s.Width(hudW), s.Height(hudH), s.Radius(22),
 					s.Background(rgbAlpha(rgbSheet, 242)),
 					s.BorderWidth(1), s.BorderColor(bdrCol),
 					s.Padding(0, 14), s.Gap(10), s.Align(s.Center),
-					s.Opacity(func() float32 {
+					ui.LivePose(func() s.Transform {
+						_ = p.hudAnimVer.Get()
+						_, ty, _ := p.hudTransition()
+						return s.Transform{Y: ty}
+					}),
+					ui.LiveOpacity(func() float32 {
 						_ = p.hudAnimVer.Get()
 						alpha, _, _ := p.hudTransition()
 						return alpha

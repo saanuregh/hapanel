@@ -95,16 +95,11 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 		maxPanelH := max(float32(160), winH-70)
 
 		ui.Overlay(func() {
-			scrim := ui.Column().Key("sheet-scrim").
+			scrim := ui.Box().Key("sheet-scrim").
 				Style(
 					style.Position(style.Absolute),
 					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 					style.Justify(style.End), style.Align(style.Stretch),
-					style.Background(func() style.Color {
-						_ = p.sheetAnimVer.Get()
-						alpha, _ := p.sheetTransition()
-						return colScrim.Alpha(alpha)
-					}),
 				).Modal()
 
 			scrim.OverlayShortcut(0, ui.KeyEscape, func() {
@@ -121,14 +116,25 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 			})
 
 			scrim.Children(func() {
+				ui.Box().Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+					style.Background(colScrim),
+					ui.LiveOpacity(func() float32 {
+						_ = p.sheetAnimVer.Get()
+						alpha, _ := p.sheetTransition()
+						return alpha
+					}),
+				).PassThrough(true)
+
 				drawer := ui.Column().Key("sheet-panel").
 					Style(
 						style.Width(winW),
 						style.MaxHeight(maxPanelH),
-						style.Top(func() float32 {
+						ui.LivePose(func() style.Transform {
 							_ = p.sheetAnimVer.Get()
 							_, offset := p.sheetTransition()
-							return offset
+							return style.Transform{Y: offset}
 						}),
 						style.Background(colSheet),
 						style.BorderWidth(1),

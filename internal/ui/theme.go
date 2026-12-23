@@ -367,7 +367,7 @@ func drawSpinner(p *ui.Painter, r ui.Rect, col style.Color, stroke float32, now 
 	}
 	p.StrokePath(&arc, stroke, col)
 	if !headless {
-		p.AnimationFrame()
+		p.AnimationFrameRate(30)
 	}
 }
 

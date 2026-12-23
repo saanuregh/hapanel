@@ -65,36 +65,49 @@ func (p *Panel) buildClockCard(page, section, cardIdx int, width float32, ck vie
 				})
 			})
 		} else {
-			ui.Dynamic(func() {
-				_ = p.clockVer.Get()
-				hour, minute, second := p.clockH, p.clockM, p.clockS
-				var timeStr string
-				if ck.TwelveHour {
-					h12 := (hour+11)%12 + 1
-					timeStr = fmt.Sprintf("%d:%02d", h12, minute)
-				} else {
-					timeStr = fmt.Sprintf("%02d:%02d", hour, minute)
-				}
-				d := computeClockDigits(width, ck, timeStr)
-				ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.End), s.Gap(4)).Children(func() {
-					labelText(timeStr, d, 600, colText).Style(s.LetterSpacing(-1), s.FontFeatures("tnum"), s.NoWrap(true))
-					if ck.Seconds || ck.TwelveHour {
-						ui.Column().Style(s.Justify(s.End), s.Align(s.Start), s.Padding(0, 0, d*0.16, 0)).Children(func() {
-							if ck.TwelveHour {
-								ap := "PM"
-								if hour < 12 {
-									ap = "AM"
-								}
-								labelText(ap, max(float32(10), d*0.30), 700, colMuted).Style(s.NoWrap(true))
-							}
-							if ck.Seconds {
-								secStr := fmt.Sprintf("%02d", second)
-								labelText(secStr, max(float32(10), d*0.42), 600, colMuted).
-									Style(s.Width(d*0.62), s.FontFeatures("tnum"), s.NoWrap(true))
-							}
-						})
+			sample := "00:00"
+			if ck.TwelveHour {
+				sample = "12:00"
+			}
+			d := computeClockDigits(width, ck, sample)
+			twelveHour := ck.TwelveHour
+			ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.End), s.Gap(4)).Children(func() {
+				ui.Text(func() string {
+					_ = p.clockVer.Get()
+					if twelveHour {
+						h12 := (p.clockH+11)%12 + 1
+						return fmt.Sprintf("%d:%02d", h12, p.clockM)
 					}
-				})
+					return fmt.Sprintf("%02d:%02d", p.clockH, p.clockM)
+				}).Style(
+					s.Font(fontFamilyText), s.FontSize(d), s.FontWeight(600), s.TextColor(colText),
+					s.LetterSpacing(-1), s.FontFeatures("tnum"), s.NoWrap(true),
+				)
+				if ck.Seconds || ck.TwelveHour {
+					ui.Column().Style(s.Justify(s.End), s.Align(s.Start), s.Padding(0, 0, d*0.16, 0)).Children(func() {
+						if ck.TwelveHour {
+							ui.Text(func() string {
+								_ = p.clockVer.Get()
+								if p.clockH < 12 {
+									return "AM"
+								}
+								return "PM"
+							}).Style(
+								s.Font(fontFamilyText), s.FontSize(max(float32(10), d*0.30)), s.FontWeight(700),
+								s.TextColor(colMuted), s.NoWrap(true),
+							)
+						}
+						if ck.Seconds {
+							ui.Text(func() string {
+								_ = p.clockVer.Get()
+								return fmt.Sprintf("%02d", p.clockS)
+							}).Style(
+								s.Font(fontFamilyText), s.FontSize(max(float32(10), d*0.42)), s.FontWeight(600),
+								s.TextColor(colMuted), s.Width(d*0.62), s.FontFeatures("tnum"), s.NoWrap(true),
+							)
+						}
+					})
+				}
 			})
 		}
 
@@ -112,7 +125,7 @@ func computeClockDigits(width float32, ck view.ClockView, sample string) float32
 	case dashboard.ClockSizeMedium:
 		asked = 64
 	}
-	layout := ui.ShapeText(sample, s.Of(s.Font(fontFamilyText), s.FontSize(46), s.FontWeight(600)), 0)
+	layout := ui.ShapeText(sample, s.Of(s.Font(fontFamilyText), s.FontSize(46), s.FontWeight(600), s.FontFeatures("tnum")), 0)
 	refW := layout.Width
 	span := float32(2.6)
 	if refW > 0 {

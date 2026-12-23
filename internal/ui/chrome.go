@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,36 +11,55 @@ import (
 func (p *Panel) buildTopStrip(sizeReader ui.Reader[ui.Size]) {
 	ui.Dynamic(func() {
 		_ = p.layoutVer.Get()
-		curPage := p.pageIdxSig.Get()
 		winW, _ := p.resolveSize(sizeReader)
 
-		title := ""
-		if curPage >= 0 && curPage < len(p.pages) {
-			title = p.pages[curPage].page.Title
-		} else if p.statsEnabled && curPage == len(p.pages) {
-			title = "Stats"
-		}
-
-		labelText(title, 16, 600, colMuted).
-			Style(style.Position(style.Absolute), style.Left(marginLogical+6), style.Top(8), style.Width(winW*0.35), style.SingleLine(true)).
-			PassThrough(true)
+		ui.Text(func() string {
+			curPage := p.pageIdxSig.Get()
+			if curPage >= 0 && curPage < len(p.pages) {
+				return p.pages[curPage].page.Title
+			}
+			if p.statsEnabled && curPage == len(p.pages) {
+				return "Stats"
+			}
+			return ""
+		}).Style(
+			style.Font(fontFamilyText), style.FontSize(16), style.FontWeight(600), style.TextColor(colMuted),
+			style.Position(style.Absolute), style.Left(marginLogical+6), style.Top(8),
+			style.Width(winW*0.35), style.SingleLine(true),
+		).PassThrough(true)
 
 		total := p.totalPages()
 		if total <= 0 {
 			return
 		}
+		dotAnim := &ui.Transition{
+			Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut},
+			Width:     true,
+			Colors:    true,
+		}
 		ui.Row().Style(style.Position(style.Absolute), style.Right(marginLogical+6), style.Top(0), style.Height(stripLogical), style.Align(style.Center), style.Gap(8)).PassThrough(true).Children(func() {
 			for i := range total {
-				active := i == curPage
-				dotW := float32(8)
-				col := colDot
-				if active {
-					dotW = 24
-					col = colBright
+				dotIdx := i
+				attrs := []style.Attr{
+					style.Width(func() style.Length {
+						if p.pageIdxSig.Get() == dotIdx {
+							return 24
+						}
+						return 8
+					}),
+					style.Height(8),
+					style.Radius(4),
+					style.Background(func() style.Color {
+						if p.pageIdxSig.Get() == dotIdx {
+							return colBright
+						}
+						return colDot
+					}),
 				}
-				ui.Box().Key(fmt.Sprintf("dot-%d", i)).
-					Style(style.Width(dotW), style.Height(8), style.Radius(4), style.Background(col)).
-					PassThrough(true)
+				if !p.headless {
+					attrs = append(attrs, ui.Animate(dotAnim))
+				}
+				ui.Box().Key(fmt.Sprintf("dot-%d", i)).Style(attrs...).PassThrough(true)
 			}
 		})
 	})
