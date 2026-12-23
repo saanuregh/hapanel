@@ -25,6 +25,7 @@ type sheetUIState struct {
 	slideAnim      *ui.Animated
 	scrimAnim      *ui.Animated
 	sliderPressing bool
+	sliderPending  bool
 	sliderDragged  float32
 }
 
@@ -37,6 +38,7 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 	if !open {
 		p.sheet.open = false
 		p.sheet.sliderPressing = false
+		p.sheet.sliderPending = false
 		p.sheet.entityKey = ""
 		p.sheet.slideAnim = nil
 		p.sheet.scrimAnim = nil
@@ -51,9 +53,21 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 		p.sheet.scrimAnim = nil
 		p.sheet.scroll.ScrollTo(0, 0)
 		p.sheet.sliderPressing = false
+		p.sheet.sliderPending = false
 	} else if key != p.sheet.entityKey {
 		p.sheet.scroll.ScrollTo(0, 0)
 		p.sheet.sliderPressing = false
+		p.sheet.sliderPending = false
+	} else if p.sheet.sliderPending {
+		// Clear optimistic release hold once HA reports updated state, acks a
+		// busy level command, or rolls back on error.
+		prev := p.sheet.data
+		if s.LevelAction == view.ActionError ||
+			s.Level != prev.Level ||
+			s.On != prev.On ||
+			(prev.LevelAction == view.ActionBusy && s.LevelAction == view.ActionNone) {
+			p.sheet.sliderPending = false
+		}
 	}
 	p.sheet.open = true
 	p.sheet.entityKey = key
@@ -242,8 +256,13 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 func (p *Panel) closeSheetFromUI() {
 	p.sheet.open = false
 	p.sheet.sliderPressing = false
+	p.sheet.sliderPending = false
+	p.sheet.entityKey = ""
 	p.sheet.slideAnim = nil
 	p.sheet.scrimAnim = nil
+	if p.sheet.scroll != nil {
+		p.sheet.scroll.ScrollTo(0, 0)
+	}
 	bump(&p.sheetOpenVer)
 	bump(&p.sheetVer)
 	p.emit(view.Event{Kind: view.EventSheetClosed})
@@ -288,7 +307,8 @@ func (p *Panel) buildSheetBigValue(innerW float32) {
 		_ = p.sheetSliderVer.Get()
 		s := p.sheet.data
 		valText := s.Value
-		if p.sheet.sliderPressing {
+		holding := p.sheet.sliderPressing || p.sheet.sliderPending
+		if holding {
 			valText = fmt.Sprintf("%d%%", int(math.Round(float64(p.sheet.sliderDragged)*100)))
 		}
 		valCol := colFaint
@@ -297,7 +317,7 @@ func (p *Panel) buildSheetBigValue(innerW float32) {
 		}
 		ui.Row().Style(style.Width(innerW), style.Align(style.Start), style.Gap(2)).Children(func() {
 			labelText(valText, 46, 600, valCol).Style(style.LetterSpacing(-1.5), style.SingleLine(true))
-			if s.Unit != "" && !p.sheet.sliderPressing {
+			if s.Unit != "" && !holding {
 				labelText(s.Unit, 18, 500, colMuted).Style(style.Padding(6, 0, 0, 0), style.SingleLine(true))
 			}
 		})

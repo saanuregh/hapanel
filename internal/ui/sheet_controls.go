@@ -25,7 +25,7 @@ func (p *Panel) buildSheetButtons(width float32, s view.SheetView) {
 func (p *Panel) buildSheetSlider(width float32) {
 	const h float32 = 64
 	currentLevel := func() float32 {
-		if p.sheet.sliderPressing {
+		if p.sheet.sliderPressing || p.sheet.sliderPending {
 			return p.sheet.sliderDragged
 		}
 		if p.sheet.data.On {
@@ -72,6 +72,7 @@ func (p *Panel) buildSheetSlider(width float32) {
 				return
 			}
 			p.sheet.sliderPressing = true
+			p.sheet.sliderPending = false
 			p.sheet.sliderDragged = calcLevel(ev.X)
 			bump(&p.sheetSliderVer)
 			p.emit(view.Event{Kind: view.EventTouched})
@@ -86,6 +87,7 @@ func (p *Panel) buildSheetSlider(width float32) {
 				return
 			}
 			p.sheet.sliderPressing = false
+			p.sheet.sliderPending = false
 			bump(&p.sheetSliderVer)
 		case ui.PointerRelease:
 			if !p.sheet.sliderPressing {
@@ -93,6 +95,7 @@ func (p *Panel) buildSheetSlider(width float32) {
 			}
 			finalLvl := calcLevel(ev.X)
 			p.sheet.sliderPressing = false
+			p.sheet.sliderPending = true
 			p.sheet.sliderDragged = finalLvl
 			bump(&p.sheetSliderVer)
 			p.emit(view.Event{Kind: view.EventSheetLevel, Level: finalLvl})

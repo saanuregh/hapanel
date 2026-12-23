@@ -47,7 +47,6 @@ func (p *Panel) updateVolumeHUD(visible bool, volume uint8, nightMuted bool) boo
 		}
 		if wasFading && h.opaAnim != nil && h.yAnim != nil {
 			h.opaAnim.Animate(1, hudEnterAnim)
-			h.yAnim.Jump(-8)
 			h.yAnim.Animate(0, hudEnterAnim)
 		}
 		return false

@@ -524,3 +524,184 @@ func TestFastMultiPageSwipeBuildsIncomingPagesImmediately(t *testing.T) {
 		t.Fatalf("after fast swipe 2: page 0 was blanked by eviction")
 	}
 }
+
+func TestStatsPreSampledWhenAdjacentToStats(t *testing.T) {
+	p, err := New(1080, 2246, 2.5, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	now := time.Date(2026, 4, 15, 19, 30, 0, 0, time.UTC)
+	ctrl := view.NewController(p, nil,
+		view.WithClock(func() time.Time { return now }),
+		view.WithStats(true, "", ""),
+	)
+	p.ctrl = ctrl
+
+	layout := dashboard.Layout{
+		Pages: []dashboard.Page{
+			{Title: "Page 0", Sections: []dashboard.Section{{Cards: []dashboard.Card{{Kind: dashboard.CardTile, Tile: &dashboard.Tile{EntityID: "light.p0"}}}}}},
+			{Title: "Page 1", Sections: []dashboard.Section{{Cards: []dashboard.Card{{Kind: dashboard.CardTile, Tile: &dashboard.Tile{EntityID: "light.p1"}}}}}},
+		},
+	}
+	ctrl.Apply(ha.Update{Kind: ha.UpdateLayout, Layout: &layout})
+	p.Advance(60)
+
+	if len(p.statsTiles) != 0 {
+		t.Fatalf("expected statsTiles empty while on page 0 (not adjacent to stats), got %d", len(p.statsTiles))
+	}
+
+	// Swipe to Page 1 (adjacent to Stats): stats tiles must be pre-sampled
+	// immediately so dragging into Stats never flashes an empty tile grid.
+	p.swipe(800, 1000, 300, 1000, 50*time.Millisecond)
+	p.Advance(40)
+	if p.currentPage != 1 {
+		t.Fatalf("currentPage = %d, want 1", p.currentPage)
+	}
+	if len(p.statsTiles) == 0 {
+		t.Fatalf("expected statsTiles to be pre-sampled when reaching page adjacent to Stats")
+	}
+	if ctrl.StatsShown() {
+		t.Fatalf("stats polling should remain off until Stats page is active")
+	}
+}
+
+func TestSheetSliderHoldsReleasedLevelUntilConfirmationOrError(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	base := view.SheetView{
+		Kind:         look.SheetLight,
+		Name:         "Lamp",
+		Value:        "50%",
+		Since:        "Changed 5 min ago",
+		Accent:       0xffbe6b,
+		On:           true,
+		Available:    true,
+		CanToggle:    true,
+		Level:        0.50,
+		LevelLabel:   "Brightness",
+		PresetTarget: -1,
+		SwatchTarget: -1,
+	}
+	p.SetSheet(true, base)
+	p.Advance(300)
+	_ = p.PollEvents()
+
+	r, ok := p.ensureHeadless().Find("Brightness")
+	if !ok {
+		t.Fatalf("could not find Brightness label inside sheet slider")
+	}
+	sliderY := int32(r.Y + r.H/2)
+
+	// Drag to ~80% and release.
+	p.pointer(100, sliderY, true)
+	p.Advance(20)
+	p.pointer(340, sliderY, true)
+	p.Advance(20)
+	p.pointer(340, sliderY, false)
+	p.Advance(20)
+
+	if !p.sheet.sliderPending {
+		t.Fatalf("expected sliderPending=true after release until HA confirms")
+	}
+
+	// Simulate busy round-trip with stale Level=0.50: must keep holding released value.
+	busy := base
+	busy.LevelAction = view.ActionBusy
+	p.SetSheet(true, busy)
+	p.Advance(20)
+	if !p.sheet.sliderPending {
+		t.Fatalf("busy refresh with stale level cleared sliderPending (would snap back to 50%%)")
+	}
+	if _, foundStale := p.ensureHeadless().Find("50%"); foundStale {
+		t.Fatalf("big readout snapped back to stale 50%% while waiting for HA confirmation")
+	}
+
+	// HA confirms new level: sliderPending must clear.
+	confirmed := base
+	confirmed.Level = 0.80
+	confirmed.Value = "80%"
+	p.SetSheet(true, confirmed)
+	p.Advance(20)
+	if p.sheet.sliderPending {
+		t.Fatalf("confirmed level update did not clear sliderPending")
+	}
+
+	// Drag again and simulate error rollback: sliderPending must clear immediately.
+	p.pointer(100, sliderY, true)
+	p.Advance(20)
+	p.pointer(100, sliderY, false)
+	p.Advance(20)
+	if !p.sheet.sliderPending {
+		t.Fatalf("expected sliderPending=true after second release")
+	}
+	errored := confirmed
+	errored.LevelAction = view.ActionError
+	p.SetSheet(true, errored)
+	p.Advance(20)
+	if p.sheet.sliderPending {
+		t.Fatalf("error rollback did not clear sliderPending")
+	}
+}
+
+func TestVolumeHUDReEntryDuringExitDoesNotJumpY(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	p.SetVolumeHUD(true, 50, false)
+	p.Advance(220) // settle enter animation at y=0, opa=1
+	if p.volHUD.yAnim == nil || p.volHUD.yAnim.Peek() != 0 {
+		t.Fatalf("expected settled HUD yAnim=0, got %v", p.volHUD.yAnim)
+	}
+
+	// Start exit fade and interrupt partway through with a new volume step.
+	p.SetVolumeHUD(false, 50, false)
+	p.Advance(60)
+	p.SetVolumeHUD(true, 60, false)
+	if p.volHUD.fadingOut {
+		t.Fatalf("expected fadingOut=false after HUD re-entry")
+	}
+	if y := p.volHUD.yAnim.Peek(); y < -0.5 {
+		t.Fatalf("re-entering HUD during exit fade jumped y to %.2f, want smooth stay at 0", y)
+	}
+}
+
+func TestCloseSheetFromUIResetsEntityKeyAndScrollSynchronously(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	s := view.SheetView{
+		Kind:         look.SheetSwitch,
+		Name:         "Kettle",
+		Value:        "On",
+		On:           true,
+		Available:    true,
+		CanToggle:    true,
+		PresetTarget: -1,
+		SwatchTarget: -1,
+	}
+	p.SetSheet(true, s)
+	p.Advance(60)
+	p.sheet.sliderPending = true
+
+	// Close directly from UI without Controller round-trip.
+	p.closeSheetFromUI()
+	if p.sheet.open || p.sheet.entityKey != "" || p.sheet.sliderPending {
+		t.Fatalf("closeSheetFromUI left stale state: open=%v key=%q pending=%v",
+			p.sheet.open, p.sheet.entityKey, p.sheet.sliderPending)
+	}
+	if !p.updateSheetState(true, s) {
+		t.Fatalf("reopening same sheet after closeSheetFromUI should report structureChanged=true")
+	}
+}
