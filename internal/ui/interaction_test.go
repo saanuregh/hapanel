@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/dashboard"
 	"github.com/saanuregh/hapanel/internal/graph"
+	"github.com/saanuregh/hapanel/internal/ha"
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/sys"
 	"github.com/saanuregh/hapanel/internal/view"
@@ -466,5 +467,60 @@ func TestHiDPIPagerSwipeHasNoPathSpill(t *testing.T) {
 	}
 	if p.currentPage != 1 {
 		t.Fatalf("expected swipe to advance to page 1, got page %d", p.currentPage)
+	}
+}
+
+func TestFastMultiPageSwipeBuildsIncomingPagesImmediately(t *testing.T) {
+	p, err := New(1080, 2246, 2.5, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	now := time.Date(2026, 4, 15, 19, 30, 0, 0, time.UTC)
+	ctrl := view.NewController(p, nil, view.WithClock(func() time.Time { return now }))
+	p.ctrl = ctrl
+
+	layout := dashboard.Layout{
+		Pages: []dashboard.Page{
+			{Title: "Page 0", Sections: []dashboard.Section{{Cards: []dashboard.Card{{Kind: dashboard.CardTile, Tile: &dashboard.Tile{EntityID: "light.p0"}}}}}},
+			{Title: "Page 1", Sections: []dashboard.Section{{Cards: []dashboard.Card{{Kind: dashboard.CardTile, Tile: &dashboard.Tile{EntityID: "light.p1"}}}}}},
+			{Title: "Page 2", Sections: []dashboard.Section{{Cards: []dashboard.Card{{Kind: dashboard.CardTile, Tile: &dashboard.Tile{EntityID: "light.p2"}}}}}},
+			{Title: "Page 3", Sections: []dashboard.Section{{Cards: []dashboard.Card{{Kind: dashboard.CardTile, Tile: &dashboard.Tile{EntityID: "light.p3"}}}}}},
+		},
+	}
+	ctrl.Apply(ha.Update{Kind: ha.UpdateLayout, Layout: &layout})
+	p.Advance(60)
+
+	// Controller initially builds only neighbors [0, 1].
+	if !p.pages[0].built || !p.pages[1].built || p.pages[2].built || p.pages[3].built {
+		t.Fatalf("unexpected initial built flags: %v %v %v %v",
+			p.pages[0].built, p.pages[1].built, p.pages[2].built, p.pages[3].built)
+	}
+
+	// Rapid swipe 1 (0 -> 1) with only 40ms settle (well before 400ms spring ends):
+	// page 1 must commit immediately on lift so page 2 is already built before swipe 2.
+	p.swipe(800, 1000, 300, 1000, 50*time.Millisecond)
+	p.Advance(40)
+	if p.currentPage != 1 {
+		t.Fatalf("after fast swipe 1: currentPage = %d, want 1", p.currentPage)
+	}
+	if !p.pages[2].built {
+		t.Fatalf("after fast swipe 1: page 2 not built yet (would appear blank on fast follow-up swipe)")
+	}
+
+	// Rapid swipe 2 (1 -> 2) mid-glide (~160ms into the 400ms spring, before settling):
+	// page 3 must be built immediately, and page 0 stays built.
+	p.Advance(120)
+	p.swipe(800, 1000, 300, 1000, 50*time.Millisecond)
+	p.Advance(40)
+	if p.currentPage != 2 {
+		t.Fatalf("after fast swipe 2: currentPage = %d, want 2", p.currentPage)
+	}
+	if !p.pages[3].built {
+		t.Fatalf("after fast swipe 2: page 3 not built yet (would appear blank on fast follow-up swipe)")
+	}
+	if !p.pages[0].built {
+		t.Fatalf("after fast swipe 2: page 0 was blanked by eviction")
 	}
 }

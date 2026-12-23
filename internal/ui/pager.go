@@ -73,6 +73,11 @@ func pageLayoutMatches(a, b view.PageView) bool {
 	return true
 }
 
+type pagerScrollSnapshot struct {
+	x         float32
+	scrolling bool
+}
+
 func (p *Panel) buildPager(sizeReader ui.Reader[ui.Size]) {
 	ui.Dynamic(func() {
 		_ = p.layoutVer.Get()
@@ -84,29 +89,17 @@ func (p *Panel) buildPager(sizeReader ui.Reader[ui.Size]) {
 		pagerH := max(float32(40), winH-stripLogical)
 
 		watchReady := false
-		ui.Watch(func() float32 {
-			return p.pagerScroll.X()
-		}, func(curX, _ float32) {
+		ui.Watch(func() pagerScrollSnapshot {
+			return pagerScrollSnapshot{
+				x:         p.pagerScroll.X(),
+				scrolling: p.pagerScroll.Scrolling(),
+			}
+		}, func(cur, prev pagerScrollSnapshot) {
 			if !watchReady {
 				watchReady = true
 				return
 			}
-			p.onPagerScrollX(curX, winW)
-		})
-		ui.Watch(func() bool {
-			return p.pagerScroll.Scrolling()
-		}, func(scrolling, prev bool) {
-			if !scrolling || prev {
-				return
-			}
-			if p.pagerDragMaxDelta > 0.5 && p.pagerDragMaxDelta < winW*pagerMinDragFraction {
-				expectedX := float32(p.currentPage) * winW
-				p.pagerDragMaxDelta = 0
-				p.pagerScroll.ScrollTo(expectedX, 0, ui.Animation{
-					Duration: 180 * time.Millisecond,
-					Ease:     ui.EaseOut,
-				})
-			}
+			p.onPagerScroll(cur, prev, winW)
 		})
 
 		scroller := ui.Row().Key("pager").
@@ -128,35 +121,100 @@ func (p *Panel) buildPager(sizeReader ui.Reader[ui.Size]) {
 	})
 }
 
-func (p *Panel) onPagerScrollX(curX, pageW float32) {
+func (p *Panel) commitPage(idx int) {
 	total := p.totalPages()
-	if pageW <= 0 || total <= 0 {
+	if total <= 0 {
 		return
 	}
-	if !p.pagerScroll.Scrolling() {
-		delta := float32(math.Abs(float64(curX - float32(p.currentPage)*pageW)))
-		if delta > p.pagerDragMaxDelta {
-			p.pagerDragMaxDelta = delta
-		}
-	}
-	idx := int(math.Round(float64(curX / pageW)))
 	if idx < 0 {
 		idx = 0
 	}
 	if idx >= total {
 		idx = total - 1
 	}
-	if math.Abs(float64(curX-float32(idx)*pageW)) > 1.0 {
+	if idx == p.currentPage {
 		return
 	}
-	if !p.pagerScroll.Scrolling() {
-		p.pagerDragMaxDelta = 0
+	p.currentPage = idx
+	p.pageIdxSig.Set(idx)
+	p.setStatsShown(p.statsEnabled && idx == len(p.pages))
+	p.emit(view.Event{Kind: view.EventPageChanged, Page: idx})
+}
+
+func (p *Panel) onPagerScroll(cur, prev pagerScrollSnapshot, pageW float32) {
+	total := p.totalPages()
+	if pageW <= 0 || total <= 0 {
+		return
 	}
-	if idx != p.currentPage {
-		p.currentPage = idx
-		p.pageIdxSig.Set(idx)
-		p.setStatsShown(p.statsEnabled && idx == len(p.pages))
-		p.emit(view.Event{Kind: view.EventPageChanged, Page: idx})
+	idx := int(math.Round(float64(cur.x / pageW)))
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= total {
+		idx = total - 1
+	}
+
+	if !cur.scrolling {
+		if prev.scrolling {
+			p.pagerDragActive = false
+			p.pagerDragMaxDelta = 0
+			p.pagerSnappingBack = false
+		}
+		if cur.x != prev.x {
+			if !p.pagerDragActive {
+				p.pagerDragActive = true
+				p.pagerDragStartX = prev.x
+				p.pagerDragMaxDelta = 0
+			}
+			if delta := float32(math.Abs(float64(cur.x - p.pagerDragStartX))); delta > p.pagerDragMaxDelta {
+				p.pagerDragMaxDelta = delta
+			}
+		}
+		// If a continuous drag crosses a full page boundary, commit immediately so
+		// the next neighbor page is built before it enters the viewport.
+		if float32(math.Abs(float64(cur.x-float32(p.currentPage)*pageW))) >= pageW-1.0 {
+			p.commitPage(idx)
+			return
+		}
+		if math.Abs(float64(cur.x-float32(idx)*pageW)) <= 1.0 {
+			p.pagerDragActive = false
+			p.pagerDragMaxDelta = 0
+			p.commitPage(idx)
+		}
+		return
+	}
+
+	if !prev.scrolling {
+		dragDelta := p.pagerDragMaxDelta
+		p.pagerDragActive = false
+		p.pagerDragMaxDelta = 0
+		if dragDelta > 0.5 && dragDelta < pageW*pagerMinDragFraction {
+			expectedX := float32(p.currentPage) * pageW
+			p.pagerSnappingBack = true
+			p.pagerScroll.ScrollTo(expectedX, 0, ui.Animation{
+				Duration: 180 * time.Millisecond,
+				Ease:     ui.EaseOut,
+			})
+			return
+		}
+		p.pagerSnappingBack = false
+	}
+
+	if p.pagerSnappingBack {
+		return
+	}
+	if math.Abs(float64(cur.x-float32(idx)*pageW)) <= 1.0 {
+		p.commitPage(idx)
+		return
+	}
+	// While SnapPaged glides monotonically toward the destination page (between
+	// pages k and k+1), commit the destination on the very first glide frame so
+	// Controller builds the next neighbor (or stats) page immediately instead of
+	// leaving it blank during rapid back-to-back swipes.
+	if cur.x > prev.x+0.05 {
+		p.commitPage(int(math.Floor(float64(cur.x/pageW))) + 1)
+	} else if cur.x < prev.x-0.05 {
+		p.commitPage(int(math.Ceil(float64(cur.x/pageW))) - 1)
 	}
 }
 

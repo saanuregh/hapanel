@@ -90,7 +90,10 @@ type Panel struct {
 
 	// Pager scroll state.
 	pagerScroll       *ui.ScrollState
+	pagerDragActive   bool
+	pagerDragStartX   float32
 	pagerDragMaxDelta float32
+	pagerSnappingBack bool
 	statsScroll       *ui.ScrollState
 
 	// Motion & caches.
@@ -240,7 +243,9 @@ func (p *Panel) setStatsShown(shown bool) {
 }
 
 func (p *Panel) snapPagerImmediate(page int) {
+	p.pagerDragActive = false
 	p.pagerDragMaxDelta = 0
+	p.pagerSnappingBack = false
 	x := float32(page) * float32(p.logicalW)
 	p.pagerScroll.ScrollTo(x, 0)
 }
@@ -364,14 +369,11 @@ func (p *Panel) SetPageMoving(page int, moving bool) {
 }
 
 func (p *Panel) EvictPage(page int) {
-	if page < 0 || page >= len(p.pages) {
-		return
-	}
-	slot := p.pages[page]
-	slot.page.Sections = nil
-	slot.built = false
-	slot.cards = nil
-	bump(&slot.ver)
+	// MyGo culls off-screen pager slots automatically during paint, so keeping
+	// previously built page trees avoids blank flashes and redundant rebuilds
+	// during rapid back-and-forth swipes; Controller still refreshes them via
+	// UpdatePage when they re-enter neighbor range.
+	_ = page
 }
 
 func (p *Panel) ShowPage(page int) {
