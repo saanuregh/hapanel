@@ -10,7 +10,7 @@ import (
 
 func (p *Panel) buildGroupCard(page, section, cardIdx int, width float32, g view.GroupView) {
 	card := styleCard(ui.Column().Key(fmt.Sprintf("group-%d-%d-%d", page, section, cardIdx)).
-		Style(s.Width(width), s.Padding(0, 0, 6, 0), s.Overflow(s.Clip)))
+		Style(s.Width(width), s.Padding(0, 0, 6, 0)))
 
 	card.Children(func() {
 		p.buildGroupHeader(page, section, width, g)
@@ -115,16 +115,17 @@ func (p *Panel) buildGroupHeadlineSpark(page, section int, width float32, g view
 
 	curve := g.Headline.Graph
 	accent := g.Headline.Accent
+	var curveBuf curveCache
 	row.Children(func() {
 		ui.Box().Style(s.Position(s.Absolute), s.Left(12), s.Top(0), s.Width(max(float32(10), width-24)), s.Height(30)).PassThrough(true).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
-				paintCurve(pt, r, curve, curveStyle{
+				paintCurveCached(pt, r, curve, curveStyle{
 					strokeA:     accent,
 					strokeB:     accent,
 					fillCol:     accent,
 					fillOpa:     97,
 					strokeWidth: 1.8,
-				}, &p.radial)
+				}, &p.radial, &curveBuf)
 			})
 		if g.Headline.Action == view.ActionBusy {
 			sp := ui.Box().Style(s.Position(s.Absolute), s.Right(8), s.Top(8), s.Width(14), s.Height(14)).PassThrough(true)
@@ -224,15 +225,16 @@ func (p *Panel) buildGroupStatCell(page, section, idx int, itemW, itemH, innerW,
 			curve := st.Graph
 			hasGraph := st.HasGraph
 			accent := st.Accent
+			var curveBuf curveCache
 			ui.Box().Style(s.Width(innerW), s.Height(30)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 				if hasGraph {
-					paintCurve(pt, r, curve, curveStyle{
+					paintCurveCached(pt, r, curve, curveStyle{
 						strokeA:     accent,
 						strokeB:     accent,
 						fillCol:     accent,
 						fillOpa:     97,
 						strokeWidth: 1.8,
-					}, &p.radial)
+					}, &p.radial, &curveBuf)
 				}
 			})
 		}
@@ -283,7 +285,7 @@ func (p *Panel) buildGroupToggleChip(page, section, idx int, chipW, chipH float3
 	}
 
 	chip := ui.Column().Key(fmt.Sprintf("tog-%d", idx)).
-		Style(s.Width(chipW), s.Height(chipH), s.Radius(12), s.Padding(0, 6, 0, 9), s.Justify(s.Center), s.Align(s.Start), s.Overflow(s.Clip))
+		Style(s.Width(chipW), s.Height(chipH), s.Radius(12), s.Padding(0, 6, 0, 9), s.Justify(s.Center), s.Align(s.Start))
 
 	handleTapHold(chip, tt.Tappable && tt.Available, true,
 		func() { p.emit(view.Event{Kind: view.EventTap, Page: page, Section: section, Card: tt.Card}) },

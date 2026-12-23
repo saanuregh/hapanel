@@ -15,7 +15,7 @@ func (p *Panel) buildWeatherCard(page, section, cardIdx int, width float32, w vi
 	narrow := width < 300
 
 	card := styleCard(ui.Column().Key(fmt.Sprintf("weather-%d-%d-%d", page, section, cardIdx)).
-		Style(s.Width(width), s.Padding(10, padX, 12, padX), s.Gap(2), s.Overflow(s.Clip), pressedCardStyle(hairlineW)))
+		Style(s.Width(width), s.Padding(10, padX, 12, padX), s.Gap(2), pressedCardStyle(hairlineW)))
 
 	openWeather := func() {
 		p.emit(view.Event{Kind: view.EventHold, Page: page, Section: section, Card: cardIdx})

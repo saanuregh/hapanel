@@ -18,7 +18,7 @@ func (p *Panel) buildDistCard(page, section, cardIdx int, width float32, d view.
 	segs := d.Segments
 	card.Children(func() {
 		const barH float32 = 12
-		ui.Box().Style(s.Width(innerW), s.Height(barH), s.Radius(barH/2), s.Background(whiteAlpha(opaWell)), s.Overflow(s.Clip)).
+		ui.Box().Style(s.Width(innerW), s.Height(barH), s.Radius(barH/2), s.Background(whiteAlpha(opaWell))).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				if len(segs) == 0 {
 					return

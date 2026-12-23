@@ -61,8 +61,8 @@ type Panel struct {
 	sheetVer       ui.Signal[uint64]
 	sheetSliderVer ui.Signal[uint64]
 	volSliderVer   ui.Signal[uint64]
+	hudOpenVer     ui.Signal[uint64]
 	hudVer         ui.Signal[uint64]
-	hudAnimVer     ui.Signal[uint64]
 	motionVer      ui.Signal[uint64]
 	spinnerVer     ui.Signal[uint64]
 
@@ -455,9 +455,10 @@ func (p *Panel) SetAudioVolume(enabled bool, volume uint8, nightMuted bool) {
 }
 
 func (p *Panel) SetVolumeHUD(visible bool, volume uint8, nightMuted bool) {
-	p.updateVolumeHUD(visible, volume, nightMuted)
+	if p.updateVolumeHUD(visible, volume, nightMuted) {
+		bump(&p.hudOpenVer)
+	}
 	bump(&p.hudVer)
-	bump(&p.hudAnimVer)
 }
 
 func (p *Panel) motionShouldRun() bool {

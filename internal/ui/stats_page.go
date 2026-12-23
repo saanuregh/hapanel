@@ -128,7 +128,7 @@ func (p *Panel) buildSoundSection(gridW float32) {
 		})
 
 		const pillH float32 = 64
-		box := styleCard(ui.Box().Key("vol-slider").Style(s.Width(gridW), s.Height(pillH), s.Overflow(s.Clip))).
+		box := styleCard(ui.Box().Key("vol-slider").Style(s.Width(gridW), s.Height(pillH))).
 			DragAxis(s.Horizontal)
 
 		box.OnPointer(func(ev ui.PointerEvent) {
@@ -206,11 +206,18 @@ func (p *Panel) buildSoundSection(gridW float32) {
 				col = rgbMuted
 				opaStart, opaEnd = 40, 84
 			}
-			pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, ui.LinearGradient{
-				From:  rgbAlpha(col, opaStart),
-				To:    rgbAlpha(col, opaEnd),
-				Angle: 90,
-			}, rad)
+			paintFill := func() {
+				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, ui.LinearGradient{
+					From:  rgbAlpha(col, opaStart),
+					To:    rgbAlpha(col, opaEnd),
+					Angle: 90,
+				}, rad)
+			}
+			if fillW < 2*radiusLogical {
+				pt.Clip(r, radiusLogical, paintFill)
+			} else {
+				paintFill()
+			}
 		})
 
 		box.Children(func() {

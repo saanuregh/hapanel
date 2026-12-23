@@ -22,7 +22,7 @@ func (p *Panel) buildTileCard(page, section int, width float32, t view.TileView)
 	}
 
 	card := ui.Box().Key(fmt.Sprintf("tile-%d-%d-%d", page, section, t.Card)).
-		Style(s.Width(width), s.Height(h), s.Radius(radiusLogical), s.Overflow(s.Clip))
+		Style(s.Width(width), s.Height(h), s.Radius(radiusLogical))
 
 	interactive := t.Tappable && t.Available
 	handleTapHold(card, interactive, true,
@@ -32,10 +32,32 @@ func (p *Panel) buildTileCard(page, section int, width float32, t view.TileView)
 
 	applyActionCardSurface(card, t.Action, true, whiteAlpha(opaCard), whiteAlpha(opaBorder), hairlineW)
 
-	if lit && t.Action != view.ActionError {
+	showHalo := t.Lamp && (t.Action == view.ActionError || lit)
+	if (lit && t.Action != view.ActionError) || showHalo {
 		accent := t.Accent
+		drawGlow := lit && t.Action != view.ActionError
+		haloCol := t.Accent
+		haloOpa := uint8(115)
+		if t.Action == view.ActionError {
+			haloCol = rgbBad
+			haloOpa = 70
+		}
+		vertical := t.Vertical
 		card.Draw(func(pt *ui.Painter, r ui.Rect) {
-			paintTileGlow(pt, r, accent, 77, radiusLogical)
+			if drawGlow {
+				paintTileGlow(pt, r, accent, 77, radiusLogical)
+			}
+			if showHalo {
+				const bulbSz float32 = 34
+				const bulbX float32 = 12
+				bulbY := (h-14-bulbSz)/2 + 7
+				if vertical {
+					bulbY = 11
+				}
+				pt.Clip(r, radiusLogical, func() {
+					paintRadialGlow(pt, r.X+hairlineW+bulbX+bulbSz/2, r.Y+hairlineW+bulbY+bulbSz/2, 28, 28, haloCol, haloOpa, 1.0, &p.radial)
+				})
+			}
 		})
 	}
 
@@ -61,14 +83,15 @@ func (p *Panel) buildTileGraphBody(width, h float32, lit bool, errMsg string, t 
 
 	curve := t.Graph
 	accent := t.Accent
+	var curveBuf curveCache
 	ui.Box().Style(s.Position(s.Absolute), s.Left(sx), s.Top(sy), s.Width(sw), s.Height(sh)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-		paintCurve(pt, r, curve, curveStyle{
+		paintCurveCached(pt, r, curve, curveStyle{
 			strokeA:     accent,
 			strokeB:     accent,
 			fillCol:     accent,
 			fillOpa:     97,
 			strokeWidth: 1.8,
-		}, &p.radial)
+		}, &p.radial, &curveBuf)
 	})
 
 	padX := float32(10)
@@ -118,19 +141,6 @@ func (p *Panel) buildTileLampBody(width, h float32, lit bool, errMsg string, t v
 	bulbY := (h-14-bulbSz)/2 + 7
 	if t.Vertical {
 		bulbY = 11
-	}
-
-	if t.Action == view.ActionError || lit {
-		haloCol := t.Accent
-		haloOpa := uint8(115)
-		if t.Action == view.ActionError {
-			haloCol = rgbBad
-			haloOpa = 70
-		}
-		ui.Box().Style(s.Position(s.Absolute), s.Left(bulbX-14), s.Top(bulbY-14), s.Width(62), s.Height(62)).PassThrough(true).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				paintRadialGlow(pt, r.X+r.W/2, r.Y+r.H/2, 28, 28, haloCol, haloOpa, 1.0, &p.radial)
-			})
 	}
 
 	bulb := ui.Box().Style(s.Position(s.Absolute), s.Left(bulbX), s.Top(bulbY), s.Width(bulbSz), s.Height(bulbSz), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true)

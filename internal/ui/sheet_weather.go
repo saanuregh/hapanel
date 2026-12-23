@@ -22,7 +22,9 @@ func (p *Panel) buildSheetWeather(width float32, s view.SheetView) {
 	var curveBuf curveCache
 
 	// Animated weather sky + 70px 24h temperature curve.
-	skyBox := ui.Box().Key("weather-sky").Style(style.Width(width), style.Height(skyH), style.Radius(radiusLogical), style.Overflow(style.Clip))
+	// paintWeatherSky applies its own rounded clip, so avoid Overflow(Clip) here
+	// (nesting two identical rounded clips forces a per-frame GPU clip mask).
+	skyBox := ui.Box().Key("weather-sky").Style(style.Width(width), style.Height(skyH), style.Radius(radiusLogical))
 	skyBox.Draw(func(pt *ui.Painter, r ui.Rect) {
 		motionT := p.currentMotionT(pt.Now())
 		paintWeatherSky(pt, r, w.Scene, w.Night, w.SkyTop, w.SkyBottom, radiusLogical, motionT, &p.radial)

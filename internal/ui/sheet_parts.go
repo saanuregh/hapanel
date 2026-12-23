@@ -19,7 +19,7 @@ func (p *Panel) buildSheetHistory(width float32, s view.SheetView) {
 		})
 
 		const gh float32 = 150
-		box := ui.Box().Style(style.Width(width), style.Height(gh), style.Radius(16), style.Background(whiteAlpha(opaWash)), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
+		box := ui.Box().Style(style.Width(width), style.Height(gh), style.Radius(16), style.Background(whiteAlpha(opaWash)), style.Align(style.Center), style.Justify(style.Center))
 
 		hasGraph := s.HasGraph && len(s.Graph.Segs) > 0
 		curve := s.Graph

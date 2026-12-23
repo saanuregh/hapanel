@@ -13,187 +13,179 @@ const (
 	hudExitDuration  = 150 * time.Millisecond
 )
 
+var (
+	hudEnterAnim = ui.Animation{Duration: hudEnterDuration, Ease: ui.EaseOut}
+	hudExitAnim  = ui.Animation{Duration: hudExitDuration, Ease: ui.EaseOut}
+)
+
 type volumeHUDState struct {
 	visible    bool
 	shown      bool // true while entering, steady visible, or fading out
 	fadingOut  bool
 	volume     int
 	nightMuted bool
-	animStart  time.Time
-	fromAlpha  float32
+	opaAnim    *ui.Animated
+	yAnim      *ui.Animated
 }
 
-func (p *Panel) updateVolumeHUD(visible bool, volume uint8, nightMuted bool) {
+func (p *Panel) updateVolumeHUD(visible bool, volume uint8, nightMuted bool) bool {
 	vol := clampVolume(int(volume))
-	now := p.animNow()
 	h := &p.volHUD
 
 	if visible {
-		enter := !h.shown || h.fadingOut
+		wasShown := h.shown
+		wasFading := h.fadingOut
 		h.volume = vol
 		h.nightMuted = nightMuted
 		h.visible = true
 		h.shown = true
 		h.fadingOut = false
-		if enter {
-			h.animStart = now
-			h.fromAlpha = 0
+		if !wasShown {
+			h.opaAnim = nil
+			h.yAnim = nil
+			return true
 		}
-		return
+		if wasFading && h.opaAnim != nil && h.yAnim != nil {
+			h.opaAnim.Animate(1, hudEnterAnim)
+			h.yAnim.Jump(-8)
+			h.yAnim.Animate(0, hudEnterAnim)
+		}
+		return false
 	}
 
 	if !h.shown || h.fadingOut {
-		return
+		return false
 	}
-	curAlpha := h.currentAlpha(now)
 	h.visible = false
-	if curAlpha <= 0.001 {
+	if h.opaAnim != nil && h.opaAnim.Peek() <= 0.001 {
 		h.shown = false
 		h.fadingOut = false
-		return
+		h.opaAnim = nil
+		h.yAnim = nil
+		return true
 	}
 	h.fadingOut = true
-	h.animStart = now
-	h.fromAlpha = curAlpha
+	if h.opaAnim != nil {
+		h.opaAnim.Animate(0, hudExitAnim)
+	}
+	return false
 }
 
-func (h *volumeHUDState) currentAlpha(now time.Time) float32 {
-	if !h.shown {
-		return 0
-	}
-	elapsed := now.Sub(h.animStart)
-	if h.fadingOut {
-		if elapsed >= hudExitDuration {
-			return 0
-		}
-		t := ui.EaseOut(clamp01(float32(elapsed) / float32(hudExitDuration)))
-		return h.fromAlpha * (1 - t)
-	}
-	if elapsed >= hudEnterDuration {
-		return 1
-	}
-	return ui.EaseOut(clamp01(float32(elapsed) / float32(hudEnterDuration)))
-}
-
-func (h *volumeHUDState) animating(now time.Time) bool {
+func (h *volumeHUDState) animating() bool {
 	if !h.shown {
 		return false
 	}
-	elapsed := now.Sub(h.animStart)
-	if h.fadingOut {
-		return elapsed < hudExitDuration
+	if h.opaAnim != nil && !h.opaAnim.Settled() {
+		return true
 	}
-	return elapsed < hudEnterDuration
-}
-
-func (p *Panel) hudTransition() (alpha, ty float32, done bool) {
-	h := &p.volHUD
-	if !h.shown {
-		return 0, 0, true
+	if h.yAnim != nil && !h.yAnim.Settled() {
+		return true
 	}
-	elapsed := p.animNow().Sub(h.animStart)
-	if h.fadingOut {
-		if elapsed >= hudExitDuration {
-			return 0, 0, true
-		}
-		t := ui.EaseOut(clamp01(float32(elapsed) / float32(hudExitDuration)))
-		return h.fromAlpha * (1 - t), 0, false
-	}
-	if elapsed < hudEnterDuration {
-		t := ui.EaseOut(clamp01(float32(elapsed) / float32(hudEnterDuration)))
-		return t, -8 * (1 - t), false
-	}
-	return 1, 0, false
+	return false
 }
 
 func (p *Panel) buildVolumeHUDOverlay(sizeReader ui.Reader[ui.Size]) {
 	ui.Dynamic(func() {
-		_ = p.hudVer.Get()
+		_ = p.hudOpenVer.Get()
 		h := &p.volHUD
 		if !h.shown {
 			return
 		}
-		if h.fadingOut && p.animNow().Sub(h.animStart) >= hudExitDuration {
-			h.shown = false
-			h.fadingOut = false
-			return
-		}
 		winW, _ := p.resolveSize(sizeReader)
 
-		if !p.headless && h.animating(p.animNow()) {
-			ui.OnFrame(func(ui.Frame) bool {
-				now := p.animNow()
-				if h.fadingOut && now.Sub(h.animStart) >= hudExitDuration {
-					h.shown = false
-					h.fadingOut = false
-					bump(&p.hudVer)
-					return false
-				}
-				bump(&p.hudAnimVer)
-				return h.animating(now)
-			})
+		opaAnim := ui.NewAnimated(0, hudEnterAnim)
+		yAnim := ui.NewAnimated(-8, hudEnterAnim)
+		h.opaAnim = opaAnim
+		h.yAnim = yAnim
+		ui.OnCleanup(func() {
+			if h.opaAnim == opaAnim {
+				h.opaAnim = nil
+			}
+			if h.yAnim == yAnim {
+				h.yAnim = nil
+			}
+		})
+		if h.fadingOut {
+			opaAnim.Jump(0)
+			yAnim.Jump(0)
+		} else {
+			opaAnim.Set(1)
+			yAnim.Set(0)
 		}
 
-		y := stripLogical + 8
-		if p.status != "" {
-			y = stripLogical + 42
-		}
+		// Unmount the overlay once the exit fade reaches 0 without polling OnFrame.
+		ui.Watch(func() bool {
+			return opaAnim.Settled()
+		}, func(settled, _ bool) {
+			if settled && h.fadingOut && opaAnim.Peek() <= 0.001 {
+				h.shown = false
+				h.fadingOut = false
+				bump(&p.hudOpenVer)
+			}
+		})
+
 		const hudW float32 = 252
 		const hudH float32 = 44
-
-		vol := h.volume
-		nightMuted := h.nightMuted
-		bdrCol := whiteAlpha(opaBorder)
-		fillCol := colPrimary
-		pctCol := colMuted
-		if vol > 0 {
-			pctCol = colText
-		}
-		if nightMuted {
-			bdrCol = rgbAlpha(rgbWarn, 102)
-			fillCol = rgbAlpha(rgbWarn, 160)
-			pctCol = colWarn
-		}
 
 		ui.Overlay(func() {
 			ui.Row().Key("volume-hud").
 				Style(
 					s.Position(s.Absolute),
 					s.Left((winW-hudW)/2),
-					s.Top(y),
+					s.Top(func() float32 {
+						_ = p.statusVer.Get()
+						if p.status != "" {
+							return stripLogical + 42
+						}
+						return stripLogical + 8
+					}),
 					s.Width(hudW), s.Height(hudH), s.Radius(22),
 					s.Background(rgbAlpha(rgbSheet, 242)),
-					s.BorderWidth(1), s.BorderColor(bdrCol),
+					s.BorderWidth(1),
+					s.BorderColor(func() s.Color {
+						_ = p.hudVer.Get()
+						if h.nightMuted {
+							return rgbAlpha(rgbWarn, 102)
+						}
+						return whiteAlpha(opaBorder)
+					}),
 					s.Padding(0, 14), s.Gap(10), s.Align(s.Center),
-					ui.LivePose(func() s.Transform {
-						_ = p.hudAnimVer.Get()
-						_, ty, _ := p.hudTransition()
-						return s.Transform{Y: ty}
-					}),
-					ui.LiveOpacity(func() float32 {
-						_ = p.hudAnimVer.Get()
-						alpha, _, _ := p.hudTransition()
-						return alpha
-					}),
+					ui.LivePose(ui.AnimatedPose{Y: yAnim}),
+					ui.LiveOpacity(opaAnim),
 				).PassThrough(true).Children(func() {
-				iconText(volumeGlyph(vol, nightMuted), 20, volumeIconColor(vol, nightMuted))
+				ui.Dynamic(func() {
+					_ = p.hudVer.Get()
+					vol := h.volume
+					nightMuted := h.nightMuted
+					fillCol := colPrimary
+					pctCol := colMuted
+					if vol > 0 {
+						pctCol = colText
+					}
+					if nightMuted {
+						fillCol = rgbAlpha(rgbWarn, 160)
+						pctCol = colWarn
+					}
 
-				ui.Box().Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(whiteAlpha(opaTrack))).PassThrough(true).
-					Draw(func(pt *ui.Painter, r ui.Rect) {
-						if vol <= 0 {
-							return
-						}
-						fw := r.W * float32(vol) / 100.0
-						if fw >= 1 {
-							pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fw, H: r.H}, fillCol, 3)
-						}
-					})
+					iconText(volumeGlyph(vol, nightMuted), 20, volumeIconColor(vol, nightMuted))
 
-				if nightMuted {
-					iconText(mdiNight, 15, colWarn)
-				}
-				labelText(fmt.Sprintf("%d%%", vol), 13.5, 600, pctCol).
-					Style(s.Width(38), s.TextAlign(s.End), s.NoWrap(true))
+					ui.Box().Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(whiteAlpha(opaTrack))).PassThrough(true).
+						Draw(func(pt *ui.Painter, r ui.Rect) {
+							if vol <= 0 {
+								return
+							}
+							fw := r.W * float32(vol) / 100.0
+							if fw >= 1 {
+								pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fw, H: r.H}, fillCol, 3)
+							}
+						})
+
+					if nightMuted {
+						iconText(mdiNight, 15, colWarn)
+					}
+					labelText(fmt.Sprintf("%d%%", vol), 13.5, 600, pctCol).
+						Style(s.Width(38), s.TextAlign(s.End), s.NoWrap(true))
+				})
 			})
 		})
 	})

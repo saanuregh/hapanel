@@ -50,14 +50,6 @@ func (p *Panel) Advance(ms uint32) {
 	if p.activeSpinners > 0 {
 		bump(&p.spinnerVer)
 	}
-	if p.volHUD.shown {
-		if p.volHUD.fadingOut && p.animNow().Sub(p.volHUD.animStart) >= hudExitDuration {
-			p.volHUD.shown = false
-			p.volHUD.fadingOut = false
-			bump(&p.hudVer)
-		}
-		bump(&p.hudAnimVer)
-	}
 	tt.Advance(time.Duration(ms) * time.Millisecond)
 }
 
@@ -200,7 +192,7 @@ func (p *Panel) runningAnims() uint32 {
 	if p.sheetAnimating(now) {
 		n++
 	}
-	if p.volHUD.animating(now) {
+	if p.volHUD.animating() {
 		n++
 	}
 	if p.pagerScroll.Scrolling() {

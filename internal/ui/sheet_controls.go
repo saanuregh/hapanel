@@ -48,7 +48,7 @@ func (p *Panel) buildSheetSlider(width float32) {
 
 	box := ui.Box().Key("sheet-slider").Style(
 		style.Width(width), style.Height(h), style.Radius(22),
-		style.Background(whiteAlpha(opaWell)), style.Overflow(style.Clip),
+		style.Background(whiteAlpha(opaWell)),
 		style.BorderWidth(func() float32 {
 			_ = p.sheetVer.Get()
 			if p.sheet.data.LevelAction == view.ActionError {
@@ -111,11 +111,20 @@ func (p *Panel) buildSheetSlider(width float32) {
 		if shown > 0.001 {
 			fillW := r.W * shown
 			rad := min(float32(22), fillW*0.5)
-			pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, ui.LinearGradient{
-				From:  rgbAlpha(s.Accent, 115),
-				To:    rgbAlpha(s.Accent, 242),
-				Angle: 90,
-			}, rad)
+			paintFill := func() {
+				pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, ui.LinearGradient{
+					From:  rgbAlpha(s.Accent, 115),
+					To:    rgbAlpha(s.Accent, 242),
+					Angle: 90,
+				}, rad)
+			}
+			// Only push a rounded clip when fillW < 2*22 so the narrow pill stays
+			// inside the outer 22px corners without forcing a nested GPU clip mask.
+			if fillW < 44 {
+				pt.Clip(r, 22, paintFill)
+			} else {
+				paintFill()
+			}
 		}
 		if s.LevelSteps > 0 && s.LevelSteps <= 10 {
 			const tw, th float32 = 2, 16
