@@ -2,9 +2,14 @@ package ui
 
 import (
 	"bytes"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/saanuregh/hapanel/internal/dashboard"
+	"github.com/saanuregh/hapanel/internal/graph"
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/sys"
 	"github.com/saanuregh/hapanel/internal/view"
@@ -329,5 +334,137 @@ func TestScheduleCtrlTickDrainsZeroTimeout(t *testing.T) {
 	p.scheduleCtrlTick()
 	if p.cancelCtrlTimer == nil {
 		t.Fatalf("scheduleCtrlTick dropped timer chain when NextTimeout returned 0")
+	}
+}
+
+func TestHiDPIPagerSwipeHasNoPathSpill(t *testing.T) {
+	var logBuf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(prevOut)
+
+	p, err := New(1080, 2246, 2.5, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	curve, ok := graph.Build([]graph.Point{
+		{Time: 0, Value: 10},
+		{Time: 1, Value: 14},
+		{Time: 2, Value: 11},
+		{Time: 3, Value: 16},
+		{Time: 4, Value: 12},
+	}, 0, 4, 0.1, graph.Scale{})
+	if !ok {
+		t.Fatalf("graph.Build failed")
+	}
+
+	page0 := view.PageView{
+		Title: "Home",
+		Sections: []view.SectionView{
+			{
+				Title:      "Today",
+				LargeTitle: true,
+				Rows: []view.RowView{
+					{Cells: []view.CardView{
+						{
+							Kind: view.CardWeather,
+							Card: 0,
+							Span: 12,
+							Weather: view.WeatherView{
+								Temperature: "11.4",
+								Unit:        "°C",
+								Condition:   "Partly cloudy",
+								Detail:      "Humidity 81%",
+								HasCurve:    true,
+								Curve:       curve,
+								CurveLabels: []look.GraphLabel{{Text: "10°", X: 0, Y: 0.5}},
+							},
+						},
+					}},
+					{Cells: []view.CardView{
+						{
+							Kind: view.CardClock,
+							Card: 1,
+							Span: 6,
+							Clock: view.ClockView{
+								Analog:     true,
+								Border:     true,
+								Background: true,
+								Ticks:      dashboard.ClockTicksQuarter,
+								Size:       dashboard.ClockSizeMedium,
+							},
+						},
+						{
+							Kind: view.CardTile,
+							Card: 2,
+							Span: 6,
+							Tile: view.TileView{
+								Card:      2,
+								Name:      "Living temp",
+								Value:     "21.3",
+								Unit:      "°C",
+								Accent:    0xffa540,
+								Available: true,
+								HasGraph:  true,
+								Graph:     curve,
+							},
+						},
+					}},
+				},
+			},
+		},
+	}
+	page1 := view.PageView{
+		Title: "Media",
+		Sections: []view.SectionView{
+			{
+				Rows: []view.RowView{
+					{Cells: []view.CardView{
+						{
+							Kind: view.CardMedia,
+							Card: 0,
+							Span: 12,
+							Media: view.MediaView{
+								Active:   true,
+								Playing:  true,
+								Title:    "Track",
+								Artist:   "Artist",
+								Position: 0.4,
+							},
+						},
+					}},
+				},
+			},
+		},
+	}
+
+	p.SetLayout([]view.PageView{page0, page1})
+	p.UpdatePage(0, page0)
+	p.UpdatePage(1, page1)
+	p.Advance(100)
+
+	tr := p.ensureHeadless()
+	tr.Frame()
+
+	x := float32(360)
+	tr.FingerDown(ui.Point{X: x, Y: 450})
+	tr.Frame()
+	for range 16 {
+		x -= 13.7
+		tr.FingerMove(ui.Point{X: x, Y: 450})
+		tr.Frame()
+	}
+	tr.FingerUp(ui.Point{X: x, Y: 450})
+	for range 30 {
+		tr.Frame()
+	}
+
+	if strings.Contains(logBuf.String(), "drawing paths on the CPU") {
+		t.Fatalf("HiDPI pager swipe triggered CPU pathSpill:\n%s", logBuf.String())
+	}
+	if p.currentPage != 1 {
+		t.Fatalf("expected swipe to advance to page 1, got page %d", p.currentPage)
 	}
 }

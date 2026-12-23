@@ -65,15 +65,24 @@ func (p *Panel) buildMediaCard(page, section, cardIdx int, width float32, cs *ca
 		bg = rgbColor(m.Tint)
 	}
 	card := ui.Box().Key(fmt.Sprintf("media-%d-%d-%d", page, section, cardIdx)).
-		Style(s.Width(width), s.Height(cardH), s.Radius(radiusLogical), s.Background(bg), s.BorderWidth(hairlineW), s.BorderColor(whiteAlpha(opaBorder)), s.Overflow(s.Clip))
+		Style(s.Width(width), s.Height(cardH), s.Radius(radiusLogical), s.Background(bg), s.BorderWidth(hairlineW), s.BorderColor(whiteAlpha(opaBorder)))
 
 	artBmp := p.mediaArtBitmap(m)
 
 	card.Children(func() {
 		if artBmp != nil {
+			// Round the artwork's right corners directly on the Image quad so the
+			// card needs no Overflow(Clip) around its SingleLine title/artist labels.
+			rArt := max(float32(0), radiusLogical-hairlineW)
 			ui.Image(artBmp).
-				Fit(ui.FillBox).Style(s.Position(s.Absolute), s.Left(width-cardH), s.Top(0), s.Width(cardH), s.Height(cardH)).
-				PassThrough(true)
+				Fit(ui.FillBox).Style(
+				s.Position(s.Absolute),
+				s.Left(width-cardH),
+				s.Top(hairlineW),
+				s.Width(cardH-hairlineW),
+				s.Height(cardH-2*hairlineW),
+				s.Radius(0, rArt, rArt, 0),
+			).PassThrough(true)
 		} else {
 			const fbPad float32 = 8
 			fbSz := cardH - 2*fbPad

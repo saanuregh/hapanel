@@ -55,9 +55,18 @@ func (p *Panel) buildClockCard(page, section, cardIdx int, width float32, ck vie
 			border := ck.Border
 			secs := ck.Seconds
 			ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
-				face := ui.Box().Style(s.Width(faceLog), s.Height(faceLog))
+				faceAttrs := []s.Attr{
+					s.Width(faceLog),
+					s.Height(faceLog),
+					s.Radius(faceLog * 0.5),
+					s.Background(whiteAlpha(0x08)),
+				}
+				if border {
+					faceAttrs = append(faceAttrs, s.BorderWidth(2.0), s.BorderColor(whiteAlpha(0x30)))
+				}
+				face := ui.Box().Style(faceAttrs...)
 				face.Draw(func(pt *ui.Painter, r ui.Rect) {
-					paintAnalogClock(pt, r, ticks, border, secs, p.clockH, p.clockM, p.clockS)
+					paintAnalogClock(pt, r, ticks, secs, p.clockH, p.clockM, p.clockS)
 				})
 				ui.Effect(func() {
 					_ = p.clockVer.Get()

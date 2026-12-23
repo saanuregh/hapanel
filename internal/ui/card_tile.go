@@ -54,9 +54,9 @@ func (p *Panel) buildTileCard(page, section int, width float32, t view.TileView)
 				if vertical {
 					bulbY = 11
 				}
-				pt.Clip(r, radiusLogical, func() {
-					paintRadialGlow(pt, r.X+hairlineW+bulbX+bulbSz/2, r.Y+hairlineW+bulbY+bulbSz/2, 28, 28, haloCol, haloOpa, 1.0, &p.radial)
-				})
+				// The 28px halo centered at (29.75, 28.75+) fits strictly inside the
+				// rounded card bounds, so no rounded clip is needed here.
+				paintRadialGlow(pt, r.X+hairlineW+bulbX+bulbSz/2, r.Y+hairlineW+bulbY+bulbSz/2, 28, 28, haloCol, haloOpa, 1.0, &p.radial)
 			}
 		})
 	}

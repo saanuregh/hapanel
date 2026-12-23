@@ -74,9 +74,7 @@ func paintWeatherSky(
 				}
 				phase := float64(t)*float64(25+i*3)*math.Pi/180.0 + float64(i*40)*math.Pi/180.0
 				opa := uint8(math.Round((0.25 + 0.5*math.Abs(math.Sin(phase))) * 255.0))
-				var star ui.Path
-				star.Circle(sx, sy, sr)
-				p.FillPath(&star, whiteAlpha(opa))
+				p.Fill(ui.Rect{X: sx - sr, Y: sy - sr, W: 2 * sr, H: 2 * sr}, whiteAlpha(opa), sr)
 			}
 		}
 
@@ -108,14 +106,15 @@ func paintWeatherSky(
 			}
 		}
 
-		// Rain streaks.
+		// Rain streaks (2-point StrokePolyline draws maskless on GPU even with alpha).
 		if scene == look.SceneRain || scene == look.ScenePouring || scene == look.SceneLightning {
 			drops := 16
 			if scene == look.SceneRain {
 				drops = 10
 			}
 			dxSlant := float32(math.Sin(12.0 * math.Pi / 180.0))
-			var rp ui.Path
+			col := rgbAlpha(0x9ec9ff, 115)
+			var seg [2][2]float32
 			for i := range drops {
 				speed := float32(0.9) + float32((i*7)%5)/10.0
 				rx := x1 + posMod32(float32(i*79+11), w)
@@ -124,15 +123,15 @@ func paintWeatherSky(
 				if ry+rh < by || ry > by+bh {
 					continue
 				}
-				rp.MoveTo(rx, ry)
-				rp.LineTo(rx-rh*dxSlant, ry+rh)
+				seg[0] = [2]float32{rx, ry}
+				seg[1] = [2]float32{rx - rh*dxSlant, ry + rh}
+				p.StrokePolyline(seg[:], 1.4, col)
 			}
-			p.StrokePath(&rp, 1.4, rgbAlpha(0x9ec9ff, 115))
 		}
 
-		// Snow flakes.
+		// Snow flakes (analytic GPU circles; avoids full-sky MaskAtlas spill).
 		if scene == look.SceneSnow {
-			var sp ui.Path
+			col := whiteAlpha(178)
 			for i := range 12 {
 				phase := float64(t)*50.0*math.Pi/180.0 + float64(i*30)*math.Pi/180.0
 				sx := x1 + posMod32(float32(i*97), w) + 10*float32(math.Sin(phase))
@@ -141,14 +140,13 @@ func paintWeatherSky(
 				if sy+sr < by || sy-sr > by+bh {
 					continue
 				}
-				sp.Circle(sx, sy, sr)
+				p.Fill(ui.Rect{X: sx - sr, Y: sy - sr, W: 2 * sr, H: 2 * sr}, col, sr)
 			}
-			p.FillPath(&sp, whiteAlpha(178))
 		}
 
-		// Wind streaks.
+		// Wind streaks (analytic GPU rounded bars; avoids full-sky MaskAtlas spill).
 		if scene == look.SceneWindy {
-			var wp ui.Path
+			col := whiteAlpha(56)
 			for i := range 4 {
 				wx := x1 + posMod32(t*(90+float32(i)*20)+float32(i*120), w+160) - 120
 				wy := by + bh*(float32(i)+0.5)/4.0
@@ -156,11 +154,9 @@ func paintWeatherSky(
 				p0x := max(x1, wx)
 				p1x := min(x1+w, wx+wl)
 				if p1x > p0x {
-					wp.MoveTo(p0x, wy)
-					wp.LineTo(p1x, wy)
+					p.Fill(ui.Rect{X: p0x, Y: wy - 0.75, W: p1x - p0x, H: 1.5}, col, 0.75)
 				}
 			}
-			p.StrokePath(&wp, 1.5, whiteAlpha(56))
 		}
 
 		// Lightning flash.
