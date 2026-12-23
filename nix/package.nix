@@ -1,7 +1,9 @@
 {
   lib,
+  stdenv,
   buildGoModule,
   addDriverRunpath,
+  alsa-lib,
   libGL,
   libgbm,
   libinput,
@@ -44,6 +46,9 @@ buildGoModule {
   ldflags = [
     "-s"
     "-w"
+    # Nixpkgs' Go defaults GO_EXTLINK_ENABLED=1, which forces external linking for
+    # cross-builds (breaking purego without runtime/cgo and pulling libc into static builds).
+    "-linkmode=internal"
   ];
 
   subPackages = [
@@ -58,15 +63,23 @@ buildGoModule {
     runHook postCheck
   '';
 
-  postFixup = lib.optionalString isEGL ''
-    addDriverRunpath $out/bin/hapanel
-    patchelf --add-rpath ${
-      lib.makeLibraryPath [
-        libGL
-        libgbm
-        libinput
-      ]
-    } $out/bin/hapanel
+  postFixup = lib.optionalString (!isStatic) ''
+    for bin in "$out"/bin/*; do
+      if patchelf --print-interpreter "$bin" >/dev/null 2>&1; then
+        patchelf --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" "$bin"
+      fi
+    done
+    patchelf --set-rpath ${
+      lib.makeLibraryPath (
+        [ alsa-lib ]
+        ++ lib.optionals isEGL [
+          libGL
+          libgbm
+          libinput
+        ]
+      )
+    } "$out/bin/hapanel"
+    ${lib.optionalString isEGL ''addDriverRunpath "$out/bin/hapanel"''}
   '';
 
   meta = {

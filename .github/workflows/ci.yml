@@ -13,10 +13,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install ALSA headers for Cgo -race test
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev
       - name: Format check
         run: test -z "$(gofmt -l cmd internal assets)"
       - name: Pure-Go and race tests + vet

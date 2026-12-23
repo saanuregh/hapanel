@@ -1,90 +1,67 @@
-//go:build linux && cgo
+//go:build linux
 
 package feedback
-
-/*
-#include <errno.h>
-#include <linux/input.h>
-#include <stdint.h>
-#include <string.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
-
-static int ff_max_effects(int fd, int *err_out) {
-	int n = 0;
-	if (ioctl(fd, EVIOCGEFFECTS, &n) < 0) {
-		*err_out = errno;
-		return -1;
-	}
-	return n;
-}
-
-static int ff_upload_rumble(int fd, int16_t id, uint16_t strong, uint16_t weak, uint16_t length_ms, int16_t *id_out, int *err_out) {
-	struct ff_effect eff;
-	memset(&eff, 0, sizeof(eff));
-	eff.type = FF_RUMBLE;
-	eff.id = id;
-	eff.replay.length = length_ms;
-	eff.replay.delay = 0;
-	eff.u.rumble.strong_magnitude = strong;
-	eff.u.rumble.weak_magnitude = weak;
-	if (ioctl(fd, EVIOCSFF, &eff) < 0) {
-		*err_out = errno;
-		return -1;
-	}
-	*id_out = eff.id;
-	return 0;
-}
-
-static int ff_write_event(int fd, int16_t id, int32_t value, int *err_out) {
-	struct input_event ev;
-	memset(&ev, 0, sizeof(ev));
-	ev.type = EV_FF;
-	ev.code = (uint16_t)id;
-	ev.value = value;
-	ssize_t n;
-	do {
-		n = write(fd, &ev, sizeof(ev));
-	} while (n < 0 && errno == EINTR);
-	if (n != (ssize_t)sizeof(ev)) {
-		*err_out = (n < 0) ? errno : EIO;
-		return -1;
-	}
-	return 0;
-}
-
-static int ff_remove(int fd, int16_t id, int *err_out) {
-	if (ioctl(fd, EVIOCRMFF, (int)id) < 0) {
-		*err_out = errno;
-		return -1;
-	}
-	return 0;
-}
-*/
-import "C"
 
 import (
 	"fmt"
 	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
+const (
+	// Linux input ioctl request numbers (<linux/input.h>).
+	iocWrite = 1
+	iocRead  = 2
+
+	ioctlEVIOCGEFFECTS uintptr = (iocRead << 30) | (4 << 16) | ('E' << 8) | 0x84
+	ioctlEVIOCRMFF     uintptr = (iocWrite << 30) | (4 << 16) | ('E' << 8) | 0x81
+)
+
+// ffEffect matches Linux's struct ff_effect (<linux/input.h>) with the
+// ff_rumble_effect union payload. Offset of u is 16 on both 32-bit and 64-bit
+// Linux; total size is 48 bytes on 64-bit (LP64) and 44 bytes on 32-bit (ILP32).
+type ffEffect struct {
+	Type            uint16
+	ID              int16
+	Direction       uint16
+	TriggerButton   uint16
+	TriggerInterval uint16
+	ReplayLength    uint16
+	ReplayDelay     uint16
+	_               uint16 // aligns union u to offset 16
+	StrongMagnitude uint16 // u.rumble.strong_magnitude
+	WeakMagnitude   uint16 // u.rumble.weak_magnitude
+	_               [20]byte
+	_               uintptr // pads union u to 32 bytes (64-bit) / 28 bytes (32-bit)
+}
+
+var ioctlEVIOCSFF = (iocWrite << 30) | (uintptr(unsafe.Sizeof(ffEffect{})) << 16) | ('E' << 8) | 0x80
+
+// inputEvent matches Linux's struct input_event (<linux/input.h>).
+type inputEvent struct {
+	Time  unix.Timeval
+	Type  uint16
+	Code  uint16
+	Value int32
+}
+
 type linuxFFDevice struct {
-	fd         C.int
+	fd         int
 	maxEffects int
 }
 
 func openLinuxFFDevice(path string) (*linuxFFDevice, error) {
-	rawFD, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("opening haptics device %s: %w", path, err)
 	}
-	fd := C.int(rawFD)
 
-	var errCode C.int
-	n := C.ff_max_effects(fd, &errCode)
-	if n < 0 {
-		_ = syscall.Close(rawFD)
-		return nil, fmt.Errorf("querying haptics slots on %s: %w", path, syscall.Errno(errCode))
+	var n int32
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), ioctlEVIOCGEFFECTS, uintptr(unsafe.Pointer(&n))); errno != 0 {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("querying haptics slots on %s: %w", path, syscall.Errno(errno))
 	}
 
 	return &linuxFFDevice{
@@ -98,34 +75,53 @@ func (d *linuxFFDevice) MaxEffects() int {
 }
 
 func (d *linuxFFDevice) UploadRumble(id int16, strong, weak, lengthMS uint16) (int16, error) {
-	var outID C.int16_t
-	var errCode C.int
-	if C.ff_upload_rumble(d.fd, C.int16_t(id), C.uint16_t(strong), C.uint16_t(weak), C.uint16_t(lengthMS), &outID, &errCode) < 0 {
-		return -1, syscall.Errno(errCode)
+	eff := ffEffect{
+		Type:            ffRumble,
+		ID:              id,
+		ReplayLength:    lengthMS,
+		StrongMagnitude: strong,
+		WeakMagnitude:   weak,
 	}
-	return int16(outID), nil
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(d.fd), ioctlEVIOCSFF, uintptr(unsafe.Pointer(&eff))); errno != 0 {
+		return -1, syscall.Errno(errno)
+	}
+	return eff.ID, nil
+}
+
+func (d *linuxFFDevice) writeEvent(id int16, value int32) error {
+	ev := inputEvent{
+		Type:  evFF,
+		Code:  uint16(id),
+		Value: value,
+	}
+	buf := unsafe.Slice((*byte)(unsafe.Pointer(&ev)), unsafe.Sizeof(ev))
+	for {
+		n, err := unix.Write(d.fd, buf)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if n != len(buf) {
+			return syscall.EIO
+		}
+		return nil
+	}
 }
 
 func (d *linuxFFDevice) Play(id int16) error {
-	var errCode C.int
-	if C.ff_write_event(d.fd, C.int16_t(id), 1, &errCode) < 0 {
-		return syscall.Errno(errCode)
-	}
-	return nil
+	return d.writeEvent(id, 1)
 }
 
 func (d *linuxFFDevice) Stop(id int16) error {
-	var errCode C.int
-	if C.ff_write_event(d.fd, C.int16_t(id), 0, &errCode) < 0 {
-		return syscall.Errno(errCode)
-	}
-	return nil
+	return d.writeEvent(id, 0)
 }
 
 func (d *linuxFFDevice) Remove(id int16) error {
-	var errCode C.int
-	if C.ff_remove(d.fd, C.int16_t(id), &errCode) < 0 {
-		return syscall.Errno(errCode)
+	// EVIOCRMFF passes the effect ID directly as the ioctl integer value (not a pointer).
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(d.fd), ioctlEVIOCRMFF, uintptr(int(id))); errno != 0 {
+		return syscall.Errno(errno)
 	}
 	return nil
 }
@@ -134,7 +130,7 @@ func (d *linuxFFDevice) Close() error {
 	if d.fd < 0 {
 		return nil
 	}
-	fd := int(d.fd)
+	fd := d.fd
 	d.fd = -1
-	return syscall.Close(fd)
+	return unix.Close(fd)
 }

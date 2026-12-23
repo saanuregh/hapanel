@@ -8,11 +8,12 @@
 
 - Single-column portrait layout (`432x898` logical; scaled by `HAPANEL_SCALE_FACTOR` / `--scale` /
   `scale_factor`).
-- **Pure Go (`CGO_ENABLED=0`) across the default and `-tags mygo_drm` builds:** All packages under
-  `internal/` (`config`, `sys`, `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `view`, `ui`)
-  build and test under `CGO_ENABLED=0 go test ./...` and `CGO_ENABLED=0 go test -tags mygo_drm ./...`.
-  `internal/feedback` builds cleanly under `CGO_ENABLED=0` (with stub hardware sinks) and enables
-  Linux `<linux/input.h>` force-feedback haptics and `alsa-lib` PCM playback when built with Cgo.
+- **Pure Go (`CGO_ENABLED=0`) across all packages:** All packages under `internal/` (`config`,
+  `sys`, `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `feedback`, `view`, `ui`) build and
+  test under `CGO_ENABLED=0 go test ./...` and `CGO_ENABLED=0 go test -tags mygo_drm ./...`.
+  `internal/feedback` drives Linux evdev `FF_RUMBLE` haptics via pure-Go syscalls on all Linux
+  builds (including `-tags mygo_drm`) and loads `libasound.so.2` via `purego` for ALSA/PipeWire PCM
+  playback on non-static builds (`hapanel-egl` / default).
 - **Single OS-locked UI thread (`runtime.LockOSThread()`):** All UI updates run on one OS-locked
   thread; background goroutines (`ha.Run`, watchdog, stats) post closures via `Panel.Mailbox()`
   (`internal/ui/panel.go`) to wake either the live MyGo event loop or the headless `RunLoop`.
