@@ -104,44 +104,68 @@ type curveStyle struct {
 	drawNowDot  bool
 }
 
+type curveCache struct {
+	rect   ui.Rect
+	area   ui.Path
+	line   ui.Path
+	dot    ui.Path
+	sx, sy float32
+	valid  bool
+}
+
 func paintCurve(p *ui.Painter, r ui.Rect, curve graph.Curve, st curveStyle, rc *radialCache) {
+	var tmp curveCache
+	paintCurveCached(p, r, curve, st, rc, &tmp)
+}
+
+func paintCurveCached(p *ui.Painter, r ui.Rect, curve graph.Curve, st curveStyle, rc *radialCache, cache *curveCache) {
 	if len(curve.Segs) == 0 || r.W <= 1 || r.H <= 1 {
 		return
 	}
-	var padX float32
-	if st.drawNowDot {
-		padX = 5.5
-	}
-	x0 := r.X + padX
-	y0 := r.Y
-	w := r.W - 2*padX
-	h := r.H
-	if w <= 1 || h <= 1 {
-		return
-	}
+	if !cache.valid || cache.rect != r {
+		var padX float32
+		if st.drawNowDot {
+			padX = 5.5
+		}
+		x0 := r.X + padX
+		y0 := r.Y
+		w := r.W - 2*padX
+		h := r.H
+		if w <= 1 || h <= 1 {
+			return
+		}
 
-	sx := x0 + curve.StartX*w
-	sy := y0 + curve.StartY*h
-	last := curve.Segs[len(curve.Segs)-1]
-	ex := x0 + last.X*w
+		sx := x0 + curve.StartX*w
+		sy := y0 + curve.StartY*h
+		last := curve.Segs[len(curve.Segs)-1]
+		ex := x0 + last.X*w
 
-	var area, line ui.Path
-	area.MoveTo(sx, y0+h)
-	area.LineTo(sx, sy)
-	line.MoveTo(sx, sy)
+		cache.area.Reset()
+		cache.line.Reset()
+		cache.dot.Reset()
+		cache.area.MoveTo(sx, y0+h)
+		cache.area.LineTo(sx, sy)
+		cache.line.MoveTo(sx, sy)
 
-	for _, seg := range curve.Segs {
-		c1x, c1y := x0+seg.C1X*w, y0+seg.C1Y*h
-		c2x, c2y := x0+seg.C2X*w, y0+seg.C2Y*h
-		px, py := x0+seg.X*w, y0+seg.Y*h
-		area.CubeTo(c1x, c1y, c2x, c2y, px, py)
-		line.CubeTo(c1x, c1y, c2x, c2y, px, py)
+		for _, seg := range curve.Segs {
+			c1x, c1y := x0+seg.C1X*w, y0+seg.C1Y*h
+			c2x, c2y := x0+seg.C2X*w, y0+seg.C2Y*h
+			px, py := x0+seg.X*w, y0+seg.Y*h
+			cache.area.CubeTo(c1x, c1y, c2x, c2y, px, py)
+			cache.line.CubeTo(c1x, c1y, c2x, c2y, px, py)
+		}
+		cache.area.LineTo(ex, y0+h)
+		cache.area.Close()
+		if st.drawNowDot {
+			cache.dot.Circle(sx, sy, 5)
+		}
+		cache.rect = r
+		cache.sx, cache.sy = sx, sy
+		cache.valid = true
 	}
-	area.LineTo(ex, y0+h)
-	area.Close()
 
 	if st.fillOpa > 0 {
-		p.FillPathGradient(&area, ui.LinearGradient{
+		p.FillPathGradient(&cache.area, ui.LinearGradient{
 			From:  rgbAlpha(st.fillCol, st.fillOpa),
 			To:    rgbAlpha(st.fillCol, 0),
 			Angle: 180,
@@ -153,9 +177,9 @@ func paintCurve(p *ui.Painter, r ui.Rect, curve graph.Curve, st curveStyle, rc *
 		sw = 2.0
 	}
 	if st.strokeA == st.strokeB {
-		p.StrokePath(&line, sw, rgbColor(st.strokeA))
+		p.StrokePath(&cache.line, sw, rgbColor(st.strokeA))
 	} else {
-		p.StrokePathGradient(&line, sw, ui.LinearGradient{
+		p.StrokePathGradient(&cache.line, sw, ui.LinearGradient{
 			From:  rgbColor(st.strokeA),
 			To:    rgbColor(st.strokeB),
 			Angle: 90,
@@ -163,10 +187,8 @@ func paintCurve(p *ui.Painter, r ui.Rect, curve graph.Curve, st curveStyle, rc *
 	}
 
 	if st.drawNowDot {
-		paintRadialGlow(p, sx, sy, 15, 15, 0xffd36a, 166, 179.0/255.0, rc)
-		var dot ui.Path
-		dot.Circle(sx, sy, 5)
-		p.FillPath(&dot, colBright)
+		paintRadialGlow(p, cache.sx, cache.sy, 15, 15, 0xffd36a, 166, 179.0/255.0, rc)
+		p.FillPath(&cache.dot, colBright)
 	}
 }
 

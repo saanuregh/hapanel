@@ -13,6 +13,14 @@ func (p *Panel) buildSheetWeather(width float32, s view.SheetView) {
 	const hcH float32 = curveH + 32
 	skyH := hcH + 2*pad
 
+	// Pre-shape static temperature & hour labels and cache the curve paths so
+	// animated sky frames avoid per-frame text shaping and cubic path rebuilds.
+	hasCurve := w.HasCurve && len(w.Curve.Segs) > 0
+	hasNowDot := len(w.CurveLabels) > 0
+	curveMarks := shapeGraphMarks(w.CurveLabels, 13.5, 600, colBright)
+	hourMarks := shapeGraphMarks(w.Hours, 12.5, 400, colMuted)
+	var curveBuf curveCache
+
 	// Animated weather sky + 70px 24h temperature curve.
 	skyBox := ui.Box().Key("weather-sky").Style(style.Width(width), style.Height(skyH), style.Radius(radiusLogical), style.Overflow(style.Clip))
 	skyBox.Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -23,19 +31,19 @@ func (p *Panel) buildSheetWeather(width float32, s view.SheetView) {
 		innerY := r.Y + pad
 		innerW := max(float32(10), r.W-2*pad)
 
-		if w.HasCurve && len(w.Curve.Segs) > 0 {
+		if hasCurve {
 			cr := ui.Rect{X: innerX, Y: innerY + 16, W: innerW, H: curveH}
-			paintCurve(pt, cr, w.Curve, curveStyle{
+			paintCurveCached(pt, cr, w.Curve, curveStyle{
 				strokeA:     0xffe29a,
 				strokeB:     0xffb35c,
 				fillCol:     0xffd36a,
 				fillOpa:     71,
 				strokeWidth: 2.0,
-				drawNowDot:  len(w.CurveLabels) > 0,
-			}, &p.radial)
-			paintGraphMarks(pt, innerX, innerW, innerY+16, curveH, w.CurveLabels, 13.5, 600, colBright, -20)
+				drawNowDot:  hasNowDot,
+			}, &p.radial, &curveBuf)
+			paintShapedGraphMarks(pt, innerX, innerW, innerY+16, curveH, curveMarks, -20)
 		}
-		paintHourMarks(pt, innerX, innerW, innerY+hcH-13, w.Hours, 12.5, 400, colMuted)
+		paintShapedHourMarks(pt, innerX, innerW, innerY+hcH-13, hourMarks)
 
 		p.scheduleMotionPainter(pt)
 	})

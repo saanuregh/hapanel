@@ -63,47 +63,65 @@ func (p *Panel) buildWeatherCard(page, section, cardIdx int, width float32, w vi
 
 func (p *Panel) buildWeatherCurveBox(innerW, curveH, totalH float32, w view.WeatherView) {
 	curve := w.Curve
-	curveLabels := w.CurveLabels
-	hours := w.Hours
+	hasNowDot := len(w.CurveLabels) > 0
+	curveMarks := shapeGraphMarks(w.CurveLabels, 13.5, 600, colBright)
+	hourMarks := shapeGraphMarks(w.Hours, 12.5, 400, colMuted)
+	var curveBuf curveCache
 
 	ui.Box().Style(s.Width(innerW), s.Height(totalH)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 		curveRect := ui.Rect{X: r.X, Y: r.Y + 16, W: r.W, H: curveH}
-		paintCurve(pt, curveRect, curve, curveStyle{
+		paintCurveCached(pt, curveRect, curve, curveStyle{
 			strokeA:     0xffe29a,
 			strokeB:     0xffb35c,
 			fillCol:     0xffd36a,
 			fillOpa:     71,
 			strokeWidth: 2.0,
-			drawNowDot:  len(curveLabels) > 0,
-		}, &p.radial)
+			drawNowDot:  hasNowDot,
+		}, &p.radial, &curveBuf)
 
-		paintGraphMarks(pt, r.X, r.W, r.Y+16, curveH, curveLabels, 13.5, 600, colBright, -20)
-		paintHourMarks(pt, r.X, r.W, r.Y+totalH-14, hours, 12.5, 400, colMuted)
+		paintShapedGraphMarks(pt, r.X, r.W, r.Y+16, curveH, curveMarks, -20)
+		paintShapedHourMarks(pt, r.X, r.W, r.Y+totalH-14, hourMarks)
 	})
 }
 
-func paintGraphMarks(pt *ui.Painter, x0, areaW, curveTop, curveH float32, labels []look.GraphLabel, size float32, weight int, col s.Color, yOff float32) {
+type shapedMark struct {
+	x, y   float32
+	layout *ui.TextLayout
+	col    s.Color
+}
+
+func shapeGraphMarks(labels []look.GraphLabel, size float32, weight int, col s.Color) []shapedMark {
+	if len(labels) == 0 {
+		return nil
+	}
+	attr := s.Of(s.Font(fontFamilyText), s.FontSize(size), s.FontWeight(s.Weight(weight)))
+	marks := make([]shapedMark, 0, len(labels))
 	for _, gl := range labels {
 		if gl.Text == "" {
 			continue
 		}
-		sp := ui.Span{Text: gl.Text, Style: s.Of(s.Font(fontFamilyText), s.FontSize(size), s.FontWeight(s.Weight(weight)), s.TextColor(col))}
-		tw := ui.ShapeText(sp.Text, sp.Style, 0).Width
-		lx := clampFloat(gl.X*areaW-tw*0.5, 0, max(float32(0), areaW-tw))
-		ly := max(float32(0), curveTop+gl.Y*curveH+yOff)
-		pt.RichText(x0+lx, ly, 0, sp)
+		marks = append(marks, shapedMark{
+			x:      gl.X,
+			y:      gl.Y,
+			layout: ui.ShapeText(gl.Text, attr, 0),
+			col:    col,
+		})
+	}
+	return marks
+}
+
+func paintShapedGraphMarks(pt *ui.Painter, x0, areaW, curveTop, curveH float32, marks []shapedMark, yOff float32) {
+	for _, m := range marks {
+		lx := clampFloat(m.x*areaW-m.layout.Width*0.5, 0, max(float32(0), areaW-m.layout.Width))
+		ly := max(float32(0), curveTop+m.y*curveH+yOff)
+		pt.Text(m.layout, x0+lx, ly, m.col)
 	}
 }
 
-func paintHourMarks(pt *ui.Painter, x0, areaW, y float32, labels []look.GraphLabel, size float32, weight int, col s.Color) {
-	for _, hl := range labels {
-		if hl.Text == "" {
-			continue
-		}
-		sp := ui.Span{Text: hl.Text, Style: s.Of(s.Font(fontFamilyText), s.FontSize(size), s.FontWeight(s.Weight(weight)), s.TextColor(col))}
-		tw := ui.ShapeText(sp.Text, sp.Style, 0).Width
-		lx := clampFloat(hl.X*areaW-tw*0.5, 0, max(float32(0), areaW-tw))
-		pt.RichText(x0+lx, y, 0, sp)
+func paintShapedHourMarks(pt *ui.Painter, x0, areaW, y float32, marks []shapedMark) {
+	for _, m := range marks {
+		lx := clampFloat(m.x*areaW-m.layout.Width*0.5, 0, max(float32(0), areaW-m.layout.Width))
+		pt.Text(m.layout, x0+lx, y, m.col)
 	}
 }
 

@@ -65,9 +65,9 @@ func (p *Panel) buildSheetHistory(width float32, s view.SheetView) {
 		}
 
 		// Time marks row.
-		times := s.GraphTimes
+		timeMarks := shapeGraphMarks(s.GraphTimes, 12.5, 400, colFaint)
 		ui.Box().Style(style.Width(width), style.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
-			paintHourMarks(pt, r.X, r.W, r.Y, times, 12.5, 400, colFaint)
+			paintShapedHourMarks(pt, r.X, r.W, r.Y, timeMarks)
 		})
 	})
 }
