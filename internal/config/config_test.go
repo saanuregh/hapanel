@@ -616,3 +616,61 @@ func TestReadTokenTrimsAndRejectsEmpty(t *testing.T) {
 		t.Fatalf("ReadToken(empty) err = %v, want empty error", err)
 	}
 }
+
+func TestGPUPrecedenceAndValidation(t *testing.T) {
+	baseArgs := []string{"--url", "https://ha.local", "--token-file", "/t"}
+
+	// Default is false.
+	act, err := runLoad(baseArgs, nil, nil)
+	if err != nil {
+		t.Fatalf("default load: %v", err)
+	}
+	if act.Config.GPU {
+		t.Errorf("default GPU = true, want false")
+	}
+
+	// TOML enables GPU.
+	tomlOn := map[string]string{"/etc/hapanel/config.toml": "url = \"https://ha.local\"\ngpu = true\n"}
+	act, err = runLoad([]string{"--token-file", "/t"}, nil, tomlOn)
+	if err != nil {
+		t.Fatalf("TOML gpu=true: %v", err)
+	}
+	if !act.Config.GPU {
+		t.Errorf("TOML gpu=true: GPU = false, want true")
+	}
+
+	// Env overrides TOML.
+	act, err = runLoad([]string{"--token-file", "/t"}, map[string]string{"HAPANEL_GPU": "false"}, tomlOn)
+	if err != nil {
+		t.Fatalf("env HAPANEL_GPU=false: %v", err)
+	}
+	if act.Config.GPU {
+		t.Errorf("env HAPANEL_GPU=false: GPU = true, want false")
+	}
+
+	// CLI --gpu overrides env and TOML.
+	act, err = runLoad([]string{"--token-file", "/t", "--gpu"}, map[string]string{"HAPANEL_GPU": "0"}, tomlOn)
+	if err != nil {
+		t.Fatalf("CLI --gpu: %v", err)
+	}
+	if !act.Config.GPU {
+		t.Errorf("CLI --gpu: GPU = false, want true")
+	}
+
+	// CLI --gpu=false overrides env HAPANEL_GPU=1.
+	act, err = runLoad(append(baseArgs, "--gpu=false"), map[string]string{"HAPANEL_GPU": "1"}, nil)
+	if err != nil {
+		t.Fatalf("CLI --gpu=false: %v", err)
+	}
+	if act.Config.GPU {
+		t.Errorf("CLI --gpu=false: GPU = true, want false")
+	}
+
+	// Reject invalid values in CLI and env.
+	if _, err := runLoad(append(baseArgs, "--gpu=maybe"), nil, nil); err == nil {
+		t.Errorf("expected error for --gpu=maybe")
+	}
+	if _, err := runLoad(baseArgs, map[string]string{"HAPANEL_GPU": "maybe"}, nil); err == nil {
+		t.Errorf("expected error for HAPANEL_GPU=maybe")
+	}
+}

@@ -3,7 +3,7 @@
 `hapanel` embeds two open-source fonts so it builds offline and renders consistently on minimal
 Linux kiosks without requiring system font packages.
 
-## Inter (`InterVariable.ttf`)
+## Inter (`Inter-*.ttf`, instanced from `InterVariable.ttf`)
 
 - **Version**: 4.1
 - **Upstream**: https://rsms.me/inter/

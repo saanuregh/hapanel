@@ -11,6 +11,10 @@ url = "https://homeassistant.local:8123"
 # Logical UI scale factor for high-DPI displays (e.g. 2.5 on a 1080p phone).
 # scale_factor = 2.5
 
+# Enable GBM/EGL OpenGL ES 3.0 scanout on DRM instead of CPU dumb buffers
+# (requires the non-static purego build; ignored on -tags mygo_drm builds).
+# gpu = false
+
 # Show the host stats page after your dashboard views (default: true).
 # stats = true
 

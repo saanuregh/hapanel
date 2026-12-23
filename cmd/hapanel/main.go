@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/egoist/mygo"
 	"github.com/saanuregh/hapanel/internal/config"
 	"github.com/saanuregh/hapanel/internal/feedback"
 	"github.com/saanuregh/hapanel/internal/ha"
@@ -228,6 +229,11 @@ func run(cfg config.Config, token string) error {
 		})
 	}()
 
-	sys.Notify("READY=1")
-	return panel.RunLoop(ctx, ctrl)
+	display := mygo.LinuxDisplay{
+		ScaleFactor: cfg.ScaleFactor,
+		GPU:         cfg.GPU,
+	}
+	return panel.RunApp(ctx, ctrl, display, func() {
+		sys.Notify("READY=1")
+	})
 }

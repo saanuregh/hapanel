@@ -85,7 +85,7 @@ in
         "egl"
       ];
       default = "software";
-      description = "LVGL Linux DRM renderer backend (`software` dumb buffers, or `egl` OpenGL ES + GBM).";
+      description = "MyGo Linux DRM renderer backend (`software` dumb buffers, or `egl` OpenGL ES + GBM).";
     };
 
     scaleFactor = lib.mkOption {
@@ -235,6 +235,7 @@ in
           HAPANEL_SCALE_FACTOR = builtins.toJSON cfg.scaleFactor;
         }
         // lib.optionalAttrs (cfg.renderer == "egl") {
+          MYGO_GPU = "1";
           XDG_CACHE_HOME = "/var/cache/hapanel";
         }
         // lib.optionalAttrs useSystemPipeWire {
