@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-func (p *Panel) buildSheetControls(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetControls(width float32, s view.SheetView) {
 	wantSlider := s.Kind == look.SheetLight || s.Kind == look.SheetFan
 	wantSwatches := len(s.Swatches) > 0
 	wantPresets := len(s.Presets) > 0
@@ -17,28 +18,30 @@ func (p *Panel) buildSheetControls(c *ui.Context, width float32, s view.SheetVie
 		return
 	}
 	if wantSlider {
-		p.buildSheetSlider(c, width, s)
+		p.buildSheetSlider(width, s)
 	}
 	if wantSwatches {
-		p.buildSheetSwatches(c, width, s)
+		p.buildSheetSwatches(width, s)
 	}
 	if wantPresets {
-		p.buildSheetPresets(c, width, s)
+		p.buildSheetPresets(width, s)
 	}
 	if s.CanToggle {
-		p.buildSheetPower(c, width, s)
+		p.buildSheetPower(width, s)
 	}
 }
 
-func (p *Panel) buildSheetSlider(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetSlider(width float32, s view.SheetView) {
 	const h float32 = 64
 	restVal := float32(0)
 	if s.On {
 		restVal = clamp01(s.Level)
 	}
-	shown := restVal
-	if p.sheet.sliderPressing {
-		shown = p.sheet.sliderDragged
+	currentLevel := func() float32 {
+		if p.sheet.sliderPressing {
+			return p.sheet.sliderDragged
+		}
+		return restVal
 	}
 
 	steps := s.LevelSteps
@@ -53,42 +56,57 @@ func (p *Panel) buildSheetSlider(c *ui.Context, width float32, s view.SheetView)
 		return raw
 	}
 
-	box := ui.Box(c.Key("sheet-slider")).Size(width, h).Radius(22).Background(whiteAlpha(opaWell)).Clip()
-	if s.LevelAction == view.ActionError {
-		box.Border(1.5, rgbAlpha(rgbBad, opaErrBdr))
+	attrs := []style.Attr{
+		style.Width(width), style.Height(h), style.Radius(22),
+		style.Background(whiteAlpha(opaWell)), style.Overflow(style.Clip),
 	}
+	if s.LevelAction == view.ActionError {
+		attrs = append(attrs, style.BorderWidth(1.5), style.BorderColor(rgbAlpha(rgbBad, opaErrBdr)))
+	}
+	box := ui.Box().Key("sheet-slider").Style(attrs...).DragAxis(style.Horizontal)
 
-	box.HandleInput(func(ev ui.InputEvent) bool {
+	box.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
-		case ui.InputPointerDown:
+		case ui.PointerPress:
 			if ev.Button != 0 {
-				return false
+				return
 			}
 			p.sheet.sliderPressing = true
 			p.sheet.sliderDragged = calcLevel(ev.X)
+			bump(&p.sheetSliderVer)
 			p.emit(view.Event{Kind: view.EventTouched})
-			return true
-		case ui.InputPointerMove:
+		case ui.PointerMove:
 			if !p.sheet.sliderPressing {
-				return false
+				return
 			}
 			p.sheet.sliderDragged = calcLevel(ev.X)
-			return true
-		case ui.InputPointerUp:
+			bump(&p.sheetSliderVer)
+		case ui.PointerCancel:
 			if !p.sheet.sliderPressing {
-				return false
+				return
+			}
+			p.sheet.sliderPressing = false
+			bump(&p.sheetSliderVer)
+		case ui.PointerRelease:
+			if !p.sheet.sliderPressing {
+				return
 			}
 			finalLvl := calcLevel(ev.X)
 			p.sheet.sliderPressing = false
 			p.sheet.sliderDragged = finalLvl
+			bump(&p.sheetSliderVer)
 			p.emit(view.Event{Kind: view.EventSheetLevel, Level: finalLvl})
-			return true
 		}
-		return false
+	})
+
+	ui.Effect(func() {
+		_ = p.sheetSliderVer.Get()
+		box.Repaint()
 	})
 
 	accent := s.Accent
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		shown := currentLevel()
 		if shown > 0.001 {
 			fillW := r.W * shown
 			rad := min(float32(22), fillW*0.5)
@@ -112,26 +130,28 @@ func (p *Panel) buildSheetSlider(c *ui.Context, width float32, s view.SheetView)
 	if s.Kind == look.SheetLight {
 		glyph = mdiBrightness
 	}
-	pctText := fmt.Sprintf("%d%%", int(math.Round(float64(shown)*100)))
 
 	box.Children(func() {
-		ui.Row(c).Size(width, h).Padding(0, 20).AlignItems(ui.Center).Gap(10).PassThrough().Children(func() {
-			icoBox := ui.Box(c).Size(22, 22).Center().PassThrough()
+		ui.Row().Style(style.Width(width), style.Height(h), style.Padding(0, 20), style.Align(style.Center), style.Gap(10)).PassThrough(true).Children(func() {
+			icoBox := ui.Box().Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true)
 			switch s.LevelAction {
 			case view.ActionBusy:
 				p.drawBusySpinner(icoBox, 22, 2.5, colBright)
 			case view.ActionError:
-				icoBox.Children(func() { iconText(c, mdiError, 22, colBad) })
+				icoBox.Children(func() { iconText(mdiError, 22, colBad) })
 			default:
-				icoBox.Children(func() { iconText(c, glyph, 22, colBright) })
+				icoBox.Children(func() { iconText(glyph, 22, colBright) })
 			}
-			labelText(c, s.LevelLabel, 16, 600, colBright).Grow(1).SingleLine()
-			labelText(c, pctText, 16, 600, colBright).NoWrap()
+			labelText(s.LevelLabel, 16, 600, colBright).Style(style.Grow(1), style.SingleLine(true))
+			ui.Text(func() string {
+				_ = p.sheetSliderVer.Get()
+				return fmt.Sprintf("%d%%", int(math.Round(float64(currentLevel())*100)))
+			}).Style(style.Font(fontFamilyText), style.FontSize(16), style.FontWeight(600), style.TextColor(colBright), style.NoWrap(true))
 		})
 	})
 }
 
-func swatchSpinnerColor(rgb look.RGB) ui.Color {
+func swatchSpinnerColor(rgb look.RGB) style.Color {
 	r := float32((rgb >> 16) & 0xff)
 	g := float32((rgb >> 8) & 0xff)
 	b := float32(rgb & 0xff)
@@ -141,7 +161,7 @@ func swatchSpinnerColor(rgb look.RGB) ui.Color {
 	return colBright
 }
 
-func (p *Panel) buildSheetSwatches(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetSwatches(width float32, s view.SheetView) {
 	count := len(s.Swatches)
 	rows := (count + 8) / 9
 	cols := (count + rows - 1) / rows
@@ -149,31 +169,34 @@ func (p *Panel) buildSheetSwatches(c *ui.Context, width float32, s view.SheetVie
 	const rowGap float32 = 12
 	cell := width / float32(cols)
 
-	ui.Column(c).Width(width).Gap(rowGap).Children(func() {
+	ui.Column().Style(style.Width(width), style.Gap(rowGap)).Children(func() {
 		for r := range rows {
-			ui.Row(c).Size(width, sz).Children(func() {
+			ui.Row().Style(style.Width(width), style.Height(sz)).Children(func() {
 				for col := range cols {
 					idx := r*cols + col
 					if idx >= count {
-						ui.Box(c).Size(cell, sz)
+						ui.Box().Style(style.Width(cell), style.Height(sz))
 						continue
 					}
 					swCol := s.Swatches[idx]
-					ui.Box(c).Size(cell, sz).Center().Children(func() {
-						dot := ui.Box(c.Key(fmt.Sprintf("sw-%d", idx))).
-							Size(sz, sz).Radius(sz / 2).Background(rgbColor(swCol)).Center()
-						if dot.Clicked() {
-							p.emit(view.Event{Kind: view.EventSheetSwatch, Index: idx})
+					swIdx := idx
+					ui.Box().Style(style.Width(cell), style.Height(sz), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						dotAttrs := []style.Attr{
+							style.Width(sz), style.Height(sz), style.Radius(sz / 2),
+							style.Background(rgbColor(swCol)),
+							style.Align(style.Center), style.Justify(style.Center),
+							style.Pressed(style.Opacity(0.7)),
 						}
-						if dot.Pressed() {
-							dot.Opacity(0.7)
+						if s.SwatchAction == view.ActionError && s.SwatchTarget == swIdx {
+							dotAttrs = append(dotAttrs, style.BorderWidth(3), style.BorderColor(colBad))
+						} else if swIdx == s.Swatch {
+							dotAttrs = append(dotAttrs, style.BorderWidth(3), style.BorderColor(colBright))
 						}
-						if s.SwatchAction == view.ActionError && s.SwatchTarget == idx {
-							dot.Border(3, colBad)
-						} else if idx == s.Swatch {
-							dot.Border(3, colBright)
-						}
-						if s.SwatchAction == view.ActionBusy && s.SwatchTarget == idx {
+						dot := ui.Box().Key(fmt.Sprintf("sw-%d", swIdx)).Style(dotAttrs...)
+						dot.OnClick(func() {
+							p.emit(view.Event{Kind: view.EventSheetSwatch, Index: swIdx})
+						})
+						if s.SwatchAction == view.ActionBusy && s.SwatchTarget == swIdx {
 							p.drawBusySpinner(dot, 20, 2.4, swatchSpinnerColor(swCol))
 						}
 					})
@@ -183,35 +206,42 @@ func (p *Panel) buildSheetSwatches(c *ui.Context, width float32, s view.SheetVie
 	})
 }
 
-func (p *Panel) buildSheetPresets(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetPresets(width float32, s view.SheetView) {
 	const h float32 = 40
-	ui.Row(c).Size(width, h).Gap(8).Children(func() {
+	ui.Row().Style(style.Width(width), style.Height(h), style.Gap(8)).Children(func() {
 		for i, name := range s.Presets {
+			presetIdx := i
 			sel := i == s.Preset
 			busy := s.PresetAction == view.ActionBusy && s.PresetTarget == i
 			isErr := s.PresetAction == view.ActionError && s.PresetTarget == i
 
-			pill := ui.Box(c.Key(fmt.Sprintf("preset-%d", i))).
-				Grow(1).Height(h).Radius(h / 2).Center()
-			if pill.Clicked() {
-				p.emit(view.Event{Kind: view.EventSheetPreset, Index: i})
+			pillAttrs := []style.Attr{
+				style.Grow(1), style.Height(h), style.Radius(h / 2),
+				style.Align(style.Center), style.Justify(style.Center),
 			}
-
 			switch {
 			case isErr:
-				pill.Background(rgbAlpha(rgbBad, 0x28)).Border(1, rgbAlpha(rgbBad, opaErrBdr))
+				pillAttrs = append(pillAttrs,
+					style.Background(rgbAlpha(rgbBad, 0x28)),
+					style.BorderWidth(1), style.BorderColor(rgbAlpha(rgbBad, opaErrBdr)),
+				)
 			case sel:
-				pill.Background(rgbAlpha(s.Accent, 64)).Border(1, rgbAlpha(s.Accent, 153))
-				if pill.Pressed() {
-					pill.Opacity(0.7)
-				}
+				pillAttrs = append(pillAttrs,
+					style.Background(rgbAlpha(s.Accent, 64)),
+					style.BorderWidth(1), style.BorderColor(rgbAlpha(s.Accent, 153)),
+					style.Pressed(style.Opacity(0.7)),
+				)
 			default:
-				if pill.Pressed() {
-					pill.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-				} else {
-					pill.Background(whiteAlpha(opaWell))
-				}
+				pillAttrs = append(pillAttrs,
+					style.Background(whiteAlpha(opaWell)),
+					pressedCardStyle(hairlineW),
+				)
 			}
+
+			pill := ui.Box().Key(fmt.Sprintf("preset-%d", i)).Style(pillAttrs...)
+			pill.OnClick(func() {
+				p.emit(view.Event{Kind: view.EventSheetPreset, Index: presetIdx})
+			})
 
 			if busy {
 				spCol := colText
@@ -224,13 +254,13 @@ func (p *Panel) buildSheetPresets(c *ui.Context, width float32, s view.SheetView
 				if sel {
 					tcol = rgbColor(mixRGB(s.Accent, rgbBright, 0.4))
 				}
-				pill.Children(func() { labelText(c, name, 16, 600, tcol).SingleLine() })
+				pill.Children(func() { labelText(name, 16, 600, tcol).Style(style.SingleLine(true)) })
 			}
 		}
 	})
 }
 
-func (p *Panel) buildSheetPower(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetPower(width float32, s view.SheetView) {
 	const sz float32 = 64
 	isErr := s.PowerAction == view.ActionError
 	fg := colText
@@ -238,34 +268,41 @@ func (p *Panel) buildSheetPower(c *ui.Context, width float32, s view.SheetView) 
 		fg = colOnAccent
 	}
 
-	ui.Row(c).Size(width, sz).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		btn := ui.Box(c.Key("sheet-power")).Size(sz, sz).Radius(sz / 2).Center()
-		if btn.Clicked() {
-			p.emit(view.Event{Kind: view.EventSheetToggle})
+	ui.Row().Style(style.Width(width), style.Height(sz), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+		btnAttrs := []style.Attr{
+			style.Width(sz), style.Height(sz), style.Radius(sz / 2),
+			style.Align(style.Center), style.Justify(style.Center),
 		}
 		switch {
 		case isErr:
-			btn.Background(rgbAlpha(rgbBad, 0x28)).Border(2, colBad)
+			btnAttrs = append(btnAttrs,
+				style.Background(rgbAlpha(rgbBad, 0x28)),
+				style.BorderWidth(2), style.BorderColor(colBad),
+			)
 		case s.On:
-			btn.Background(rgbColor(s.Accent))
-			if btn.Pressed() {
-				btn.Opacity(0.7)
-			}
+			btnAttrs = append(btnAttrs,
+				style.Background(rgbColor(s.Accent)),
+				style.Pressed(style.Opacity(0.7)),
+			)
 		default:
-			if btn.Pressed() {
-				btn.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-			} else {
-				btn.Background(whiteAlpha(opaLine))
-			}
+			btnAttrs = append(btnAttrs,
+				style.Background(whiteAlpha(opaLine)),
+				pressedCardStyle(hairlineW),
+			)
 		}
+
+		btn := ui.Box().Key("sheet-power").Style(btnAttrs...)
+		btn.OnClick(func() {
+			p.emit(view.Event{Kind: view.EventSheetToggle})
+		})
 
 		switch s.PowerAction {
 		case view.ActionBusy:
 			p.drawBusySpinner(btn, 28, 2.8, fg)
 		case view.ActionError:
-			btn.Children(func() { iconText(c, mdiError, 28, colErrorText) })
+			btn.Children(func() { iconText(mdiError, 28, colErrorText) })
 		default:
-			btn.Children(func() { iconText(c, mdiPower, 28, fg) })
+			btn.Children(func() { iconText(mdiPower, 28, fg) })
 		}
 	})
 }

@@ -1,11 +1,12 @@
 package ui
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-func (p *Panel) buildSheetWeather(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetWeather(width float32, s view.SheetView) {
 	w := s.Weather
 	const pad float32 = 12
 	const curveH float32 = 70
@@ -13,7 +14,8 @@ func (p *Panel) buildSheetWeather(c *ui.Context, width float32, s view.SheetView
 	skyH := hcH + 2*pad
 
 	// Animated weather sky + 70px 24h temperature curve.
-	ui.Box(c.Key("weather-sky")).Size(width, skyH).Radius(radiusLogical).Clip().Draw(func(pt *ui.Painter, r ui.Rect) {
+	skyBox := ui.Box().Key("weather-sky").Style(style.Width(width), style.Height(skyH), style.Radius(radiusLogical), style.Overflow(style.Clip))
+	skyBox.Draw(func(pt *ui.Painter, r ui.Rect) {
 		motionT := p.currentMotionT(pt.Now())
 		paintWeatherSky(pt, r, w.Scene, w.Night, w.SkyTop, w.SkyBottom, radiusLogical, motionT, &p.radial)
 
@@ -37,25 +39,28 @@ func (p *Panel) buildSheetWeather(c *ui.Context, width float32, s view.SheetView
 
 		p.scheduleMotionPainter(pt)
 	})
+	ui.Effect(func() {
+		_ = p.motionVer.Get()
+		skyBox.Repaint()
+	})
 
 	// Hourly forecast strip.
 	if len(s.Hourly) > 0 {
 		const barMax float32 = 28
 		const barW float32 = 6
-		ui.Row(c).Width(width).Children(func() {
+		ui.Row().Style(style.Width(width)).Children(func() {
 			for _, hr := range s.Hourly {
-				ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(4).Children(func() {
-					labelText(c, hr.Time, 12.5, 400, colMuted).NoWrap()
-					ui.Box(c).Height(24).Center().Children(func() {
-						iconText(c, hr.Icon, 20, rgbColor(hr.IconColor))
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Gap(4)).Children(func() {
+					labelText(hr.Time, 12.5, 400, colMuted).Style(style.NoWrap(true))
+					ui.Box().Style(style.Height(24), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						iconText(hr.Icon, 20, rgbColor(hr.IconColor))
 					})
-					labelText(c, hr.Temperature, 16, 600, colText).NoWrap()
+					labelText(hr.Temperature, 16, 600, colText).Style(style.NoWrap(true))
 
 					rh := barMax * clamp01(hr.RainChance)
-					ui.Box(c).Size(barW, barMax).Children(func() {
+					ui.Box().Style(style.Width(barW), style.Height(barMax)).Children(func() {
 						if rh >= 1 {
-							ui.Box(c).Absolute().Left(0).Top(barMax-rh).Size(barW, rh).
-								Radius(barW / 2).Background(colRainBar)
+							ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(barMax-rh), style.Width(barW), style.Height(rh), style.Radius(barW/2), style.Background(colRainBar))
 						}
 					})
 				})
@@ -76,17 +81,17 @@ func (p *Panel) buildSheetWeather(c *ui.Context, width float32, s view.SheetView
 		)
 		barW := max(float32(24), width-wDay-wIco-wRain-2*wTemp-5*gap)
 
-		ui.Column(c).Width(width).Children(func() {
+		ui.Column().Style(style.Width(width)).Children(func() {
 			for _, d := range s.Daily {
 				from := clamp01(d.From)
 				to := max(from, clamp01(d.To))
-				ui.Row(c).Size(width, rowH).AlignItems(ui.Center).Gap(gap).Children(func() {
-					labelText(c, d.Label, 16, 500, colText).Width(wDay).SingleLine()
-					iconText(c, d.Icon, 22, rgbColor(d.IconColor)).Width(wIco).TextAlign(ui.Center)
-					labelText(c, d.Rain, 13.5, 500, colRain).Width(wRain).SingleLine()
-					labelText(c, d.Low, 16, 500, colMuted).Width(wTemp).TextAlign(ui.End).SingleLine()
+				ui.Row().Style(style.Width(width), style.Height(rowH), style.Align(style.Center), style.Gap(gap)).Children(func() {
+					labelText(d.Label, 16, 500, colText).Style(style.Width(wDay), style.SingleLine(true))
+					iconText(d.Icon, 22, rgbColor(d.IconColor)).Style(style.Width(wIco), style.TextAlign(style.Center))
+					labelText(d.Rain, 13.5, 500, colRain).Style(style.Width(wRain), style.SingleLine(true))
+					labelText(d.Low, 16, 500, colMuted).Style(style.Width(wTemp), style.TextAlign(style.End), style.SingleLine(true))
 
-					ui.Box(c).Size(barW, barH).Grow(1).Radius(barH / 2).Background(whiteAlpha(opaBorder)).
+					ui.Box().Style(style.Width(barW), style.Height(barH), style.Grow(1), style.Radius(barH/2), style.Background(whiteAlpha(opaBorder))).
 						Draw(func(pt *ui.Painter, r ui.Rect) {
 							sx := r.X + r.W*from
 							sw := max(barH, r.W*(to-from))
@@ -97,7 +102,7 @@ func (p *Panel) buildSheetWeather(c *ui.Context, width float32, s view.SheetView
 							}, barH/2)
 						})
 
-					labelText(c, d.High, 16, 600, colText).Width(wTemp).SingleLine()
+					labelText(d.High, 16, 600, colText).Style(style.Width(wTemp), style.SingleLine(true))
 				})
 			}
 		})

@@ -3,21 +3,22 @@ package ui
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-func (p *Panel) buildDistCard(c *ui.Context, page, section, cardIdx int, width float32, d view.DistView) {
+func (p *Panel) buildDistCard(page, section, cardIdx int, width float32, d view.DistView) {
 	const pad float32 = 14
 	innerW := max(float32(20), width-2*pad)
 
-	card := styleCard(ui.Column(c.Key(fmt.Sprintf("dist-%d-%d-%d", page, section, cardIdx))).
-		Width(width).Padding(pad, pad, 10, pad).Gap(12))
+	card := styleCard(ui.Column().Key(fmt.Sprintf("dist-%d-%d-%d", page, section, cardIdx)).
+		Style(s.Width(width), s.Padding(pad, pad, 10, pad), s.Gap(12)))
 
 	segs := d.Segments
 	card.Children(func() {
 		const barH float32 = 12
-		ui.Box(c).Size(innerW, barH).Radius(barH / 2).Background(whiteAlpha(opaWell)).Clip().
+		ui.Box().Style(s.Width(innerW), s.Height(barH), s.Radius(barH/2), s.Background(whiteAlpha(opaWell)), s.Overflow(s.Clip)).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				if len(segs) == 0 {
 					return
@@ -40,29 +41,29 @@ func (p *Panel) buildDistCard(c *ui.Context, page, section, cardIdx int, width f
 				})
 			})
 
-		ui.Row(c).Width(innerW).Gap(6).Children(func() {
+		ui.Row().Style(s.Width(innerW), s.Gap(6)).Children(func() {
 			for i, seg := range segs {
 				entity := seg.Entity
-				btn := ui.Column(c.Key(fmt.Sprintf("seg-%d", i))).
-					Grow(1).Padding(2, 0).Gap(2).Radius(10)
+				attrs := []s.Attr{s.Grow(1), s.Padding(2, 0), s.Gap(2), s.Radius(10)}
+				if entity != "" {
+					attrs = append(attrs, pressedCardStyle(hairlineW))
+				}
+				btn := ui.Column().Key(fmt.Sprintf("seg-%d", i)).Style(attrs...)
 				openEntity := func() {
 					if entity != "" {
 						p.emit(view.Event{Kind: view.EventHoldEntity, Name: entity})
 					}
 				}
-				pressed := handleTapHold(c, btn, entity != "", entity != "", openEntity, openEntity)
-				if pressed {
-					btn.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-				}
+				handleTapHold(btn, entity != "", entity != "", openEntity, openEntity)
 
 				btn.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).PassThrough().Children(func() {
-						ui.Box(c).Size(8, 8).Radius(3).Background(rgbColor(seg.Color)).PassThrough()
-						labelText(c, seg.Name, 13.5, 400, colMuted).Grow(1).SingleLine()
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).PassThrough(true).Children(func() {
+						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(3), s.Background(rgbColor(seg.Color))).PassThrough(true)
+						labelText(seg.Name, 13.5, 400, colMuted).Style(s.Grow(1), s.SingleLine(true))
 					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).PassThrough().Children(func() {
-						labelText(c, seg.Value, 18, 600, colText).SingleLine()
-						labelText(c, seg.Share, 12.5, 400, colMuted).SingleLine()
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).PassThrough(true).Children(func() {
+						labelText(seg.Value, 18, 600, colText).Style(s.SingleLine(true))
+						labelText(seg.Share, 12.5, 400, colMuted).Style(s.SingleLine(true))
 					})
 				})
 			}

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+	"image/color"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -10,9 +12,62 @@ import (
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-// paintBackdrop draws the 3-stop ambient sky gradient + top-right radial glow
-// using native linear gradient fills so the software rasterizer avoids full-screen
-// bilinear image resampling on every redraw.
+type radialKey struct {
+	rgb      look.RGB
+	opa      uint8
+	stopFrac uint8
+}
+
+// radialCache caches 64x64 alpha-falloff bitmaps for circular and elliptical soft glows.
+// On CPU rasterizers this hits MyGo's row-cached bilinear image scaler instead of per-pixel
+// radial sqrt + affine transform paths (~4.5x faster on animated weather clouds).
+type radialCache struct {
+	items map[radialKey]*ui.Bitmap
+}
+
+func (rc *radialCache) get(rgb look.RGB, opa uint8, stopFrac float32) *ui.Bitmap {
+	if opa == 0 {
+		return nil
+	}
+	sf := uint8(math.Round(float64(clamp01(stopFrac)) * 255))
+	key := radialKey{rgb: rgb & 0x00ffffff, opa: opa, stopFrac: sf}
+	if rc.items == nil {
+		rc.items = make(map[radialKey]*ui.Bitmap, 16)
+	}
+	if bmp, ok := rc.items[key]; ok {
+		return bmp
+	}
+	if len(rc.items) >= 64 {
+		clear(rc.items)
+	}
+	const size = 64
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	r := uint8(rgb >> 16)
+	g := uint8(rgb >> 8)
+	b := uint8(rgb)
+	stop := float64(sf) / 255.0
+	if stop <= 0.01 {
+		stop = 1.0
+	}
+	half := float64(size) / 2.0
+	for y := range size {
+		dy := (float64(y) + 0.5 - half) / half
+		for x := range size {
+			dx := (float64(x) + 0.5 - half) / half
+			t := math.Hypot(dx, dy) / stop
+			var a uint8
+			if t < 1.0 {
+				a = uint8(math.Round(float64(opa) * (1.0 - t)))
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
+		}
+	}
+	bmp := ui.NewBitmap(img)
+	rc.items[key] = bmp
+	return bmp
+}
+
+// paintBackdrop draws the 3-stop ambient sky gradient + top-right radial glow.
 func paintBackdrop(p *ui.Painter, r ui.Rect, b view.BackdropView, rc *radialCache) {
 	if r.W <= 0 || r.H <= 0 {
 		return
@@ -35,7 +90,7 @@ func paintBackdrop(p *ui.Painter, r ui.Rect, b view.BackdropView, rc *radialCach
 		Angle: 180,
 	}, 0)
 
-	// Top-right soft radial glow (only touches top-right corner, leaving lower cards bitmap-free).
+	// Top-right soft radial glow (only touches top-right corner, leaving lower cards untouched).
 	rad := r.W * 0.55 * (179.0 / 255.0)
 	paintRadialGlow(p, r.X+r.W*0.85, r.Y, rad, rad, b.Glow, 128, 1.0, rc)
 }

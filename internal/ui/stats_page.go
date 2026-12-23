@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/sys"
@@ -30,71 +31,79 @@ func statToneColor(tone sys.StatTone) look.RGB {
 	}
 }
 
-func (p *Panel) buildStatsPage(c *ui.Context, pageW float32) {
+func (p *Panel) buildStatsPage(pageW float32) {
 	gridW := max(float32(20), pageW-2*marginLogical)
 	colW := (gridW - gapLogical) / 2
 	const tileH float32 = 88
 	const pad float32 = 14
 	const bsz float32 = 30
 
-	ui.Column(c).Width(pageW).Padding(4, marginLogical, marginLogical, marginLogical).Gap(gapLogical).Children(func() {
-		ui.Row(c).Size(gridW, 34).AlignItems(ui.Center).Children(func() {
-			labelText(c, "Panel stats", 20, 700, colText)
-		})
+	ui.Dynamic(func() {
+		_ = p.statsVer.Get()
 
-		if len(p.statsTiles) > 0 {
-			rows := (len(p.statsTiles) + 1) / 2
-			ui.Column(c).Width(gridW).Gap(gapLogical).Children(func() {
-				for r := range rows {
-					ui.Row(c).Width(gridW).Gap(gapLogical).Children(func() {
-						for col := range 2 {
-							idx := r*2 + col
-							if idx >= len(p.statsTiles) {
-								break
-							}
-							t := p.statsTiles[idx]
-							lit := t.Tone != sys.StatTonePlain
-							accent := statToneColor(t.Tone)
-
-							card := styleCard(ui.Box(c.Key(fmt.Sprintf("st-%d", idx))).Size(colW, tileH))
-							card.Children(func() {
-								bubble := ui.Box(c).Absolute().Left(colW-bsz-12).Top(12).
-									Size(bsz, bsz).Radius(bsz / 2).Center()
-								if lit {
-									bubble.Background(rgbAlpha(accent, 56)).Children(func() {
-										iconText(c, t.Glyph, 17, rgbColor(accent))
-									})
-								} else {
-									bubble.Background(whiteAlpha(opaWell)).Children(func() {
-										iconText(c, t.Glyph, 17, colMuted)
-									})
-								}
-
-								lw := max(float32(10), colW-pad-50)
-								labelText(c, t.Label, 13.5, 500, colMuted).
-									Absolute().Left(pad).Top(18).Width(lw).SingleLine()
-
-								vw := max(float32(10), colW-2*pad)
-								labelText(c, t.Value, 18, 600, colText).
-									Absolute().Left(pad).Bottom(pad).Width(vw).SingleLine()
-							})
-						}
-					})
-				}
+		ui.Column().Style(s.Width(pageW), s.Padding(4, marginLogical, marginLogical, marginLogical), s.Gap(gapLogical)).Children(func() {
+			ui.Row().Style(s.Width(gridW), s.Height(34), s.Align(s.Center)).Children(func() {
+				labelText("Panel stats", 20, 700, colText)
 			})
-		}
 
-		if p.audioEnabled {
-			p.buildSoundSection(c, gridW)
-		}
+			if len(p.statsTiles) > 0 {
+				rows := (len(p.statsTiles) + 1) / 2
+				ui.Column().Style(s.Width(gridW), s.Gap(gapLogical)).Children(func() {
+					for r := range rows {
+						ui.Row().Style(s.Width(gridW), s.Gap(gapLogical)).Children(func() {
+							for col := range 2 {
+								idx := r*2 + col
+								if idx >= len(p.statsTiles) {
+									break
+								}
+								t := p.statsTiles[idx]
+								lit := t.Tone != sys.StatTonePlain
+								accent := statToneColor(t.Tone)
+
+								card := styleCard(ui.Box().Key(fmt.Sprintf("st-%d", idx)).Style(s.Width(colW), s.Height(tileH)))
+								card.Children(func() {
+									bg := whiteAlpha(opaWell)
+									icoCol := colMuted
+									if lit {
+										bg = rgbAlpha(accent, 56)
+										icoCol = rgbColor(accent)
+									}
+									ui.Box().Style(
+										s.Position(s.Absolute), s.Left(colW-bsz-12), s.Top(12),
+										s.Width(bsz), s.Height(bsz), s.Radius(bsz/2),
+										s.Background(bg), s.Align(s.Center), s.Justify(s.Center),
+									).Children(func() {
+										iconText(t.Glyph, 17, icoCol)
+									})
+
+									lw := max(float32(10), colW-pad-50)
+									labelText(t.Label, 13.5, 500, colMuted).
+										Style(s.Position(s.Absolute), s.Left(pad), s.Top(18), s.Width(lw), s.SingleLine(true))
+
+									vw := max(float32(10), colW-2*pad)
+									labelText(t.Value, 18, 600, colText).
+										Style(s.Position(s.Absolute), s.Left(pad), s.Bottom(pad), s.Width(vw), s.SingleLine(true))
+								})
+							}
+						})
+					}
+				})
+			}
+
+			if p.audioEnabled {
+				p.buildSoundSection(gridW)
+			}
+		})
 	})
 }
 
-func (p *Panel) buildSoundSection(c *ui.Context, gridW float32) {
+func (p *Panel) buildSoundSection(gridW float32) {
 	st := &p.volSlider
-	shown := p.audioVolume
-	if st.dragging {
-		shown = st.draggedVol
+	shownVol := func() int {
+		if st.dragging {
+			return st.draggedVol
+		}
+		return p.audioVolume
 	}
 
 	calcVol := func(x float32) int {
@@ -105,22 +114,23 @@ func (p *Panel) buildSoundSection(c *ui.Context, gridW float32) {
 		return clampVolume(int(math.Round(float64(raw) * 100)))
 	}
 
-	ui.Column(c).Width(gridW).Padding(12, 0, 0, 0).Gap(gapLogical).Children(func() {
-		ui.Row(c).Size(gridW, 26).Padding(0, 4).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			labelText(c, "SOUND", 12.5, 600, colMuted).LetterSpacing(0.8)
+	ui.Column().Style(s.Width(gridW), s.Padding(12, 0, 0, 0), s.Gap(gapLogical)).Children(func() {
+		ui.Row().Style(s.Width(gridW), s.Height(26), s.Padding(0, 4), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+			labelText("SOUND", 12.5, 600, colMuted).Style(s.LetterSpacing(0.8))
 			if p.audioNightMuted {
-				labelText(c, "Muted at night", 12.5, 600, colWarn)
+				labelText("Muted at night", 12.5, 600, colWarn)
 			}
 		})
 
 		const pillH float32 = 64
-		box := styleCard(ui.Box(c.Key("vol-slider")).Size(gridW, pillH).Clip())
+		box := styleCard(ui.Box().Key("vol-slider").Style(s.Width(gridW), s.Height(pillH), s.Overflow(s.Clip))).
+			DragAxis(s.Horizontal)
 
-		box.HandleInput(func(ev ui.InputEvent) bool {
+		box.OnPointer(func(ev ui.PointerEvent) {
 			switch ev.Kind {
-			case ui.InputPointerDown:
+			case ui.PointerPress:
 				if ev.Button != 0 {
-					return false
+					return
 				}
 				p.emit(view.Event{Kind: view.EventTouched})
 				st.pressX = ev.X
@@ -130,10 +140,10 @@ func (p *Panel) buildSoundSection(c *ui.Context, gridW float32) {
 					st.dragging = true
 					st.draggedVol = calcVol(ev.X)
 				}
-				return true
-			case ui.InputPointerMove:
+				bump(&p.volSliderVer)
+			case ui.PointerMove:
 				if !st.dragging && !st.pressInIcon {
-					return false
+					return
 				}
 				if !st.dragging && math.Abs(float64(ev.X-st.pressX)) >= 8 {
 					st.dragging = true
@@ -141,29 +151,42 @@ func (p *Panel) buildSoundSection(c *ui.Context, gridW float32) {
 				if st.dragging {
 					st.draggedVol = calcVol(ev.X)
 				}
-				return true
-			case ui.InputPointerUp:
+				bump(&p.volSliderVer)
+			case ui.PointerCancel:
 				if !st.dragging && !st.pressInIcon {
-					return false
+					return
+				}
+				st.pressInIcon = false
+				st.dragging = false
+				bump(&p.volSliderVer)
+			case ui.PointerRelease:
+				if !st.dragging && !st.pressInIcon {
+					return
 				}
 				tapMute := st.pressInIcon && !st.dragging
 				st.pressInIcon = false
 				if tapMute {
+					bump(&p.volSliderVer)
 					p.emit(view.Event{Kind: view.EventVolumeToggleMute})
 				} else {
 					vol := calcVol(ev.X)
 					st.dragging = false
 					st.draggedVol = vol
 					p.audioVolume = vol
+					bump(&p.volSliderVer)
 					p.emit(view.Event{Kind: view.EventVolumeSet, Index: vol})
 				}
-				return true
 			}
-			return false
+		})
+
+		ui.Effect(func() {
+			_ = p.volSliderVer.Get()
+			box.Repaint()
 		})
 
 		nightMuted := p.audioNightMuted
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
+			shown := shownVol()
 			if shown <= 0 {
 				return
 			}
@@ -185,26 +208,29 @@ func (p *Panel) buildSoundSection(c *ui.Context, gridW float32) {
 			}, rad)
 		})
 
-		txtCol := colMuted
-		if shown > 0 {
-			txtCol = colBright
-		}
-		pctText := "Muted"
-		if shown > 0 {
-			pctText = fmt.Sprintf("%d%%", shown)
-		}
-		wellOpa := opaLine
-		if st.pressInIcon && !st.dragging {
-			wellOpa = opaPressed
-		}
-
 		box.Children(func() {
-			ui.Row(c).Size(gridW, pillH).Padding(0, 14).AlignItems(ui.Center).Gap(10).PassThrough().Children(func() {
-				ui.Box(c).Size(38, 38).Radius(19).Background(whiteAlpha(wellOpa)).Center().PassThrough().Children(func() {
-					iconText(c, volumeGlyph(shown, nightMuted), 20, volumeIconColor(shown, nightMuted))
+			ui.Dynamic(func() {
+				_ = p.volSliderVer.Get()
+				shown := shownVol()
+				txtCol := colMuted
+				if shown > 0 {
+					txtCol = colBright
+				}
+				pctText := "Muted"
+				if shown > 0 {
+					pctText = fmt.Sprintf("%d%%", shown)
+				}
+				wellOpa := opaLine
+				if st.pressInIcon && !st.dragging {
+					wellOpa = opaPressed
+				}
+				ui.Row().Style(s.Width(gridW), s.Height(pillH), s.Padding(0, 14), s.Align(s.Center), s.Gap(10)).PassThrough(true).Children(func() {
+					ui.Box().Style(s.Width(38), s.Height(38), s.Radius(19), s.Background(whiteAlpha(wellOpa)), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
+						iconText(volumeGlyph(shown, nightMuted), 20, volumeIconColor(shown, nightMuted))
+					})
+					labelText("Volume", 16, 600, txtCol).Style(s.Grow(1))
+					labelText(pctText, 16, 600, txtCol).Style(s.NoWrap(true))
 				})
-				labelText(c, "Volume", 16, 600, txtCol).Grow(1)
-				labelText(c, pctText, 16, 600, txtCol).NoWrap()
 			})
 		})
 	})

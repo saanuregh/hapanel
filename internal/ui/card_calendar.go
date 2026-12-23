@@ -4,36 +4,37 @@ import (
 	"fmt"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
 var calWeekdays = [7]string{"S", "M", "T", "W", "T", "F", "S"}
 
-func (p *Panel) buildCalendarCard(c *ui.Context, page, section, cardIdx int, width float32, cal view.CalendarView) {
+func (p *Panel) buildCalendarCard(page, section, cardIdx int, width float32, cal view.CalendarView) {
 	const pad float32 = 14
 	innerW := max(float32(70), width-2*pad)
 
-	card := styleCard(ui.Column(c.Key(fmt.Sprintf("cal-%d-%d-%d", page, section, cardIdx))).
-		Width(width).Padding(12, pad, pad, pad))
+	card := styleCard(ui.Column().Key(fmt.Sprintf("cal-%d-%d-%d", page, section, cardIdx)).
+		Style(s.Width(width), s.Padding(12, pad, pad, pad)))
 
 	card.Children(func() {
 		// Header row: calendar icon, month label, prev/next buttons.
-		ui.Row(c).Size(innerW, 36).AlignItems(ui.Center).Gap(4).Children(func() {
-			iconText(c, mdiCalendar, 20, colMuted).Width(28)
-			labelText(c, cal.Month, 18, 600, colText).Grow(1).SingleLine()
-			p.buildCalArrowBtn(c, "prev", mdiChevLeft, func() {
+		ui.Row().Style(s.Width(innerW), s.Height(36), s.Align(s.Center), s.Gap(4)).Children(func() {
+			iconText(mdiCalendar, 20, colMuted).Style(s.Width(28))
+			labelText(cal.Month, 18, 600, colText).Style(s.Grow(1), s.SingleLine(true))
+			p.buildCalArrowBtn("prev", mdiChevLeft, func() {
 				p.emit(view.Event{Kind: view.EventCardAction, Page: page, Section: section, Card: cardIdx, Name: "month", Value: "-1"})
 			})
-			p.buildCalArrowBtn(c, "next", mdiChevRight, func() {
+			p.buildCalArrowBtn("next", mdiChevRight, func() {
 				p.emit(view.Event{Kind: view.EventCardAction, Page: page, Section: section, Card: cardIdx, Name: "month", Value: "1"})
 			})
 		})
 
 		// Weekday row.
-		ui.Row(c).Width(innerW).Padding(10, 0, 2, 0).Children(func() {
+		ui.Row().Style(s.Width(innerW), s.Padding(10, 0, 2, 0)).Children(func() {
 			for _, wd := range calWeekdays {
-				labelText(c, wd, 12.5, 500, colMuted).Grow(1).TextAlign(ui.Center)
+				labelText(wd, 12.5, 500, colMuted).Style(s.Grow(1), s.TextAlign(s.Center))
 			}
 		})
 
@@ -44,34 +45,36 @@ func (p *Panel) buildCalendarCard(c *ui.Context, page, section, cardIdx int, wid
 		const circSz float32 = 30
 		cellW := innerW / 7
 
-		ui.Column(c).Width(innerW).Children(func() {
+		ui.Column().Style(s.Width(innerW)).Children(func() {
 			for r := range rows {
-				ui.Row(c).Width(innerW).Height(cellH).Children(func() {
+				ui.Row().Style(s.Width(innerW), s.Height(cellH)).Children(func() {
 					for col := range 7 {
 						idx := r*7 + col
 						if idx >= count {
-							ui.Box(c).Size(cellW, cellH)
+							ui.Box().Style(s.Width(cellW), s.Height(cellH))
 							continue
 						}
 						d := cal.Days[idx]
-						cell := ui.Column(c.Key(fmt.Sprintf("d-%d", idx))).
-							Size(cellW, cellH).AlignItems(ui.Center).Radius(10)
-						if cell.Clicked() {
+						dayIdx := idx
+						cell := ui.Column().Key(fmt.Sprintf("d-%d", idx)).
+							Style(s.Width(cellW), s.Height(cellH), s.Align(s.Center), s.Radius(10), pressedCardStyle(hairlineW))
+						cell.OnClick(func() {
 							p.emit(view.Event{
 								Kind: view.EventCardAction, Page: page, Section: section, Card: cardIdx,
-								Name: "day", Value: strconv.Itoa(idx),
+								Name: "day", Value: strconv.Itoa(dayIdx),
 							})
-						}
-						if cell.Pressed() {
-							cell.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-						}
+						})
 						cell.Children(func() {
-							circ := ui.Box(c).Margin(1, 0, 0, 0).Size(circSz, circSz).Radius(circSz / 2).Center().PassThrough()
-							if d.Today {
-								circ.Background(colPrimary)
-							} else if d.Selected {
-								circ.Border(2, colText)
+							circAttrs := []s.Attr{
+								s.Margin(1, 0, 0, 0), s.Width(circSz), s.Height(circSz),
+								s.Radius(circSz / 2), s.Align(s.Center), s.Justify(s.Center),
 							}
+							if d.Today {
+								circAttrs = append(circAttrs, s.Background(colPrimary))
+							} else if d.Selected {
+								circAttrs = append(circAttrs, s.BorderWidth(2), s.BorderColor(colText))
+							}
+							circ := ui.Box().Style(circAttrs...).PassThrough(true)
 							numW := 500
 							numCol := colFaint
 							if d.Today {
@@ -81,13 +84,13 @@ func (p *Panel) buildCalendarCard(c *ui.Context, page, section, cardIdx int, wid
 								numCol = colText
 							}
 							circ.Children(func() {
-								labelText(c, d.Number, 16, numW, numCol).NoWrap()
+								labelText(d.Number, 16, numW, numCol).Style(s.NoWrap(true))
 							})
 
-							ui.Row(c).Margin(2, 0, 0, 0).Height(9).Justify(ui.Center).AlignItems(ui.Center).Gap(3).PassThrough().Children(func() {
+							ui.Row().Style(s.Margin(2, 0, 0, 0), s.Height(9), s.Justify(s.Center), s.Align(s.Center), s.Gap(3)).PassThrough(true).Children(func() {
 								dc := min(len(d.Dots), 6)
 								for k := range dc {
-									ui.Box(c).Size(9, 9).Radius(4.5).Background(rgbColor(d.Dots[k])).PassThrough()
+									ui.Box().Style(s.Width(9), s.Height(9), s.Radius(4.5), s.Background(rgbColor(d.Dots[k]))).PassThrough(true)
 								}
 							})
 						})
@@ -97,43 +100,45 @@ func (p *Panel) buildCalendarCard(c *ui.Context, page, section, cardIdx int, wid
 		})
 
 		// Hairline divider.
-		ui.Box(c).Size(innerW, 1).Background(whiteAlpha(opaLine))
+		ui.Box().Style(s.Width(innerW), s.Height(1), s.Background(whiteAlpha(opaLine)))
 
 		// Event lists.
-		ui.Column(c).Width(innerW).Padding(10, 0, 0, 0).Children(func() {
-			labelText(c, cal.Heading, 12.5, 600, colMuted).Size(innerW, 22).LetterSpacing(0.3).SingleLine()
+		ui.Column().Style(s.Width(innerW), s.Padding(10, 0, 0, 0)).Children(func() {
+			labelText(cal.Heading, 12.5, 600, colMuted).Style(s.Width(innerW), s.Height(22), s.LetterSpacing(0.3), s.SingleLine(true))
 			if len(cal.Events) == 0 {
-				labelText(c, "No events", 13.5, 400, colMuted).Size(innerW, 26)
+				labelText("No events", 13.5, 400, colMuted).Style(s.Width(innerW), s.Height(26))
 			} else {
-				buildCalendarEventRows(c, innerW, cal.Events)
+				buildCalendarEventRows(innerW, cal.Events)
 			}
 
 			if len(cal.Upcoming) > 0 {
-				labelText(c, "NEXT", 12.5, 600, colMuted).Size(innerW, 30).Padding(10, 0, 0, 0).LetterSpacing(0.3)
-				buildCalendarEventRows(c, innerW, cal.Upcoming)
+				labelText("NEXT", 12.5, 600, colMuted).Style(s.Width(innerW), s.Height(30), s.Padding(10, 0, 0, 0), s.LetterSpacing(0.3))
+				buildCalendarEventRows(innerW, cal.Upcoming)
 			}
 		})
 	})
 }
 
-func (p *Panel) buildCalArrowBtn(c *ui.Context, key, glyph string, onClick func()) {
-	btn := ui.Box(c.Key(key)).Size(36, 36).Radius(18).Background(whiteAlpha(opaWell)).Center()
-	if btn.Clicked() {
+func (p *Panel) buildCalArrowBtn(key, glyph string, onClick func()) {
+	btn := ui.Box().Key(key).Style(
+		s.Width(36), s.Height(36), s.Radius(18),
+		s.Background(whiteAlpha(opaWell)),
+		s.Align(s.Center), s.Justify(s.Center),
+		pressedCardStyle(hairlineW),
+	)
+	btn.OnClick(func() {
 		onClick()
-	}
-	if btn.Pressed() {
-		btn.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-	}
-	btn.Children(func() { iconText(c, glyph, 22, colText) })
+	})
+	btn.Children(func() { iconText(glyph, 22, colText) })
 }
 
-func buildCalendarEventRows(c *ui.Context, innerW float32, rows []view.EventRowView) {
+func buildCalendarEventRows(innerW float32, rows []view.EventRowView) {
 	for _, ev := range rows {
-		ui.Row(c).Width(innerW).Padding(5, 0).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Box(c).Size(4, 36).Radius(2).Background(rgbColor(ev.Color))
-			ui.Column(c).Grow(1).Gap(1).Children(func() {
-				labelText(c, ev.Summary, 16, 500, colText).FillWidth().SingleLine()
-				labelText(c, ev.Detail, 12.5, 400, colMuted).FillWidth().SingleLine()
+		ui.Row().Style(s.Width(innerW), s.Padding(5, 0), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Box().Style(s.Width(4), s.Height(36), s.Radius(2), s.Background(rgbColor(ev.Color)))
+			ui.Column().Style(s.Grow(1), s.Gap(1)).Children(func() {
+				labelText(ev.Summary, 16, 500, colText).Style(s.Width(s.Fill), s.SingleLine(true))
+				labelText(ev.Detail, 12.5, 400, colMuted).Style(s.Width(s.Fill), s.SingleLine(true))
 			})
 		})
 	}

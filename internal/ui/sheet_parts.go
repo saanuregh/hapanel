@@ -3,22 +3,23 @@ package ui
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-func (p *Panel) buildSheetHistory(c *ui.Context, width float32, s view.SheetView) {
-	ui.Column(c).Width(width).Gap(8).Children(func() {
-		ui.Row(c).Width(width).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			labelText(c, "LAST 24 HOURS", 13.5, 600, colMuted).LetterSpacing(0.8)
+func (p *Panel) buildSheetHistory(width float32, s view.SheetView) {
+	ui.Column().Style(style.Width(width), style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Width(width), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+			labelText("LAST 24 HOURS", 13.5, 600, colMuted).Style(style.LetterSpacing(0.8))
 			if s.GraphLow != "" {
 				rangeTxt := fmt.Sprintf("Low %s   High %s", s.GraphLow, s.GraphHigh)
-				labelText(c, rangeTxt, 13.5, 400, colMuted)
+				labelText(rangeTxt, 13.5, 400, colMuted)
 			}
 		})
 
 		const gh float32 = 150
-		box := ui.Box(c).Size(width, gh).Radius(16).Background(whiteAlpha(opaWash)).Center().Clip()
+		box := ui.Box().Style(style.Width(width), style.Height(gh), style.Radius(16), style.Background(whiteAlpha(opaWash)), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
 
 		hasGraph := s.HasGraph && len(s.Graph.Segs) > 0
 		curve := s.Graph
@@ -57,30 +58,30 @@ func (p *Panel) buildSheetHistory(c *ui.Context, width float32, s view.SheetView
 
 		if !hasGraph {
 			if s.Loading {
-				box.Children(func() { labelText(c, "Loading history…", 13.5, 400, colMuted) })
+				box.Children(func() { labelText("Loading history…", 13.5, 400, colMuted) })
 			} else if len(timeline) == 0 {
-				box.Children(func() { labelText(c, "No history in the last day", 13.5, 400, colMuted) })
+				box.Children(func() { labelText("No history in the last day", 13.5, 400, colMuted) })
 			}
 		}
 
 		// Time marks row.
 		times := s.GraphTimes
-		ui.Box(c).Size(width, 16).Draw(func(pt *ui.Painter, r ui.Rect) {
+		ui.Box().Style(style.Width(width), style.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			paintHourMarks(pt, r.X, r.W, r.Y, times, 12.5, 400, colFaint)
 		})
 	})
 }
 
-func (p *Panel) buildSheetDetails(c *ui.Context, width float32, s view.SheetView) {
+func (p *Panel) buildSheetDetails(width float32, s view.SheetView) {
 	valMax := width * 0.6
-	ui.Column(c).Width(width).Children(func() {
+	ui.Column().Style(style.Width(width)).Children(func() {
 		for i, det := range s.Details {
 			if i > 0 {
-				ui.Box(c).Size(width, 1).Background(whiteAlpha(opaGrid))
+				ui.Box().Style(style.Width(width), style.Height(1), style.Background(whiteAlpha(opaGrid)))
 			}
-			ui.Row(c).Size(width, 38).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				labelText(c, det.Label, 16, 500, colMuted).Grow(1).SingleLine()
-				labelText(c, det.Value, 16, 500, colText).MaxWidth(valMax).TextAlign(ui.End).SingleLine()
+			ui.Row().Style(style.Width(width), style.Height(38), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+				labelText(det.Label, 16, 500, colMuted).Style(style.Grow(1), style.SingleLine(true))
+				labelText(det.Value, 16, 500, colText).Style(style.MaxWidth(valMax), style.TextAlign(style.End), style.SingleLine(true))
 			})
 		}
 	})

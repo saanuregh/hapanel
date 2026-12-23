@@ -4,11 +4,10 @@ package ui
 
 import (
 	"fmt"
-	"image"
-	"image/color"
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/assets"
 	"github.com/saanuregh/hapanel/internal/look"
@@ -127,16 +126,16 @@ const (
 	mdiPower      = "\U000F0425" // power
 )
 
-func rgbColor(rgb look.RGB) ui.Color {
-	return ui.RGB(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb))
+func rgbColor(rgb look.RGB) style.Color {
+	return style.RGB(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb))
 }
 
-func rgbAlpha(rgb look.RGB, a uint8) ui.Color {
-	return ui.RGBA(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb), float32(a)/255.0)
+func rgbAlpha(rgb look.RGB, a uint8) style.Color {
+	return style.RGBA(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb), float32(a)/255.0)
 }
 
-func whiteAlpha(a uint8) ui.Color {
-	return ui.RGBA(255, 255, 255, float32(a)/255.0)
+func whiteAlpha(a uint8) style.Color {
+	return style.RGBA(255, 255, 255, float32(a)/255.0)
 }
 
 func mixRGB(a, b look.RGB, factor float32) look.RGB {
@@ -192,7 +191,7 @@ func volumeGlyph(vol int, nightMuted bool) string {
 	return mdiVolHigh
 }
 
-func volumeIconColor(vol int, nightMuted bool) ui.Color {
+func volumeIconColor(vol int, nightMuted bool) style.Color {
 	if nightMuted {
 		return colWarn
 	}
@@ -202,7 +201,8 @@ func volumeIconColor(vol int, nightMuted bool) ui.Color {
 	return colMuted
 }
 
-func applyDarkTheme(c *ui.Context) {
+func applyDarkTheme() {
+	c := ui.Current()
 	t := *c.Theme()
 	t.Font = fontFamilyText
 	t.Background = colBackground
@@ -219,90 +219,124 @@ func applyDarkTheme(c *ui.Context) {
 	c.SetTheme(&t)
 }
 
-func labelText(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, s).Font(fontFamilyText).FontSize(size).FontWeight(weight).TextColor(col)
+func labelText(s string, size float32, weight int, col style.Color) ui.Element {
+	return ui.Text(s).Style(style.Font(fontFamilyText), style.FontSize(size), style.FontWeight(style.Weight(weight)), style.TextColor(col))
 }
 
-func iconText(c *ui.Context, glyph string, size float32, col ui.Color) ui.Element {
-	return ui.Text(c, glyph).Font(fontFamilyIcon).FontSize(size).FontWeight(400).TextColor(col).NoWrap()
+func iconText(glyph string, size float32, col style.Color) ui.Element {
+	return ui.Text(glyph).Style(style.Font(fontFamilyIcon), style.FontSize(size), style.FontWeight(400), style.TextColor(col), style.NoWrap(true))
 }
 
 func styleCard(e ui.Element) ui.Element {
-	return e.Background(whiteAlpha(opaCard)).Border(hairlineW, whiteAlpha(opaBorder)).Radius(radiusLogical)
+	return e.Style(
+		style.Background(whiteAlpha(opaCard)),
+		style.BorderWidth(hairlineW),
+		style.BorderColor(whiteAlpha(opaBorder)),
+		style.Radius(radiusLogical),
+	)
 }
 
-func applyActionCardSurface(e ui.Element, action view.ActionState, pressed bool, restBg, restBdr ui.Color, restBdrW float32) {
-	if pressed {
-		e.Background(whiteAlpha(opaPressed)).Border(max(restBdrW, hairlineW), whiteAlpha(opaPressedBdr))
-		return
-	}
+func pressedCardStyle(bdrW float32) style.Attr {
+	return style.Pressed(
+		style.Background(whiteAlpha(opaPressed)),
+		style.BorderWidth(max(bdrW, hairlineW)),
+		style.BorderColor(whiteAlpha(opaPressedBdr)),
+	)
+}
+
+func applyActionCardSurface(e ui.Element, action view.ActionState, interactive bool, restBg, restBdr style.Color, restBdrW float32) {
+	var attrs []style.Attr
 	switch action {
 	case view.ActionError:
-		e.Background(rgbAlpha(rgbBad, opaErrBg)).Border(max(restBdrW, hairlineW), rgbAlpha(rgbBad, opaErrBdr))
+		attrs = append(attrs,
+			style.Background(rgbAlpha(rgbBad, opaErrBg)),
+			style.BorderWidth(max(restBdrW, hairlineW)),
+			style.BorderColor(rgbAlpha(rgbBad, opaErrBdr)),
+		)
 	case view.ActionBusy:
-		e.Background(restBg).Border(max(restBdrW, hairlineW), whiteAlpha(opaBusyBdr))
+		if restBg != (style.Color{}) {
+			attrs = append(attrs, style.Background(restBg))
+		}
+		attrs = append(attrs,
+			style.BorderWidth(max(restBdrW, hairlineW)),
+			style.BorderColor(whiteAlpha(opaBusyBdr)),
+		)
 	default:
-		e.Background(restBg)
-		if restBdrW > 0 {
-			e.Border(restBdrW, restBdr)
+		if restBg != (style.Color{}) {
+			attrs = append(attrs, style.Background(restBg))
 		}
+		if restBdrW > 0 && restBdr != (style.Color{}) {
+			attrs = append(attrs,
+				style.BorderWidth(restBdrW),
+				style.BorderColor(restBdr),
+			)
+		}
+	}
+	if interactive {
+		attrs = append(attrs, pressedCardStyle(restBdrW))
+	}
+	if len(attrs) > 0 {
+		e.Style(attrs...)
 	}
 }
 
-// pressHoldState handles tap vs 500ms long-press (plus right-click for desktop) on an element.
-type pressHoldState struct {
-	wasPressed bool
-	pressAt    time.Time
-	heldFired  bool
-}
-
-func handleTapHold(c *ui.Context, e ui.Element, canTap, canHold bool, onTap, onHold func()) bool {
-	st := ui.Local(e, "press_hold", func() pressHoldState { return pressHoldState{} })
-	pressed := e.Pressed()
-	now := c.Now()
-
-	if pressed {
-		if !st.wasPressed {
-			st.wasPressed = true
-			st.pressAt = now
-			st.heldFired = false
-			if canHold {
-				c.After(500 * time.Millisecond)
-			}
-		} else if canHold && !st.heldFired {
-			elapsed := now.Sub(st.pressAt)
-			if elapsed >= 500*time.Millisecond {
-				st.heldFired = true
-				if onHold != nil {
-					onHold()
-				}
-			} else {
-				c.After(500*time.Millisecond - elapsed)
-			}
-		}
-	} else {
-		st.wasPressed = false
+// handleTapHold wires tap, 500ms press-and-hold (touch & mouse), and secondary-button hold on e
+// without capturing touch drags that should pan surrounding scroll containers.
+func handleTapHold(e ui.Element, canTap, canHold bool, onTap, onHold func()) {
+	if !canTap && !canHold {
+		return
 	}
+	c := ui.Current()
+	var (
+		heldFired   bool
+		cancelTimer func()
+	)
+	stopTimer := func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
 
-	if canHold && e.RightClicked() {
-		if onHold != nil {
+	fireHold := func() {
+		stopTimer()
+		if canHold && !heldFired && onHold != nil {
+			heldFired = true
 			onHold()
 		}
 	}
-	if e.Clicked() {
-		if !st.heldFired && canTap && onTap != nil {
+
+	if canHold && onHold != nil {
+		e.OnLongPress(fireHold)
+		e.OnMenuPress(func(ui.Point) {
+			stopTimer()
+			onHold()
+		})
+		e.OnPress(func(down bool) {
+			if down {
+				heldFired = false
+				stopTimer()
+				cancelTimer = c.After(500*time.Millisecond, func() {
+					cancelTimer = nil
+					fireHold()
+				})
+			} else {
+				stopTimer()
+			}
+		})
+	}
+	e.OnClick(func() {
+		stopTimer()
+		if !heldFired && canTap && onTap != nil {
 			onTap()
 		}
-		st.heldFired = false
-	}
-	return pressed
+		heldFired = false
+	})
 }
 
 // drawSpinner paints a rotating 105° arc spinner inside r and requests frames while active.
-func drawSpinner(p *ui.Painter, r ui.Rect, col ui.Color, stroke float32, now time.Time, headless bool, activeSpinners *int) {
-	if activeSpinners != nil {
-		*activeSpinners++
-	}
+func drawSpinner(p *ui.Painter, r ui.Rect, col style.Color, stroke float32, now time.Time, headless bool) {
 	cx := r.X + r.W/2
 	cy := r.Y + r.H/2
 	rad := min(r.W, r.H)/2 - stroke/2
@@ -335,60 +369,6 @@ func drawSpinner(p *ui.Painter, r ui.Rect, col ui.Color, stroke float32, now tim
 	if !headless {
 		p.AnimationFrame()
 	}
-}
-
-type radialKey struct {
-	rgb      look.RGB
-	opa      uint8
-	stopFrac uint8
-}
-
-// radialCache caches small radial-falloff bitmaps so soft glows draw quickly without allocations.
-type radialCache struct {
-	items map[radialKey]*ui.Bitmap
-}
-
-func (rc *radialCache) get(rgb look.RGB, opa uint8, stopFrac float32) *ui.Bitmap {
-	if opa == 0 {
-		return nil
-	}
-	sf := uint8(math.Round(float64(clamp01(stopFrac)) * 255))
-	key := radialKey{rgb: rgb & 0x00ffffff, opa: opa, stopFrac: sf}
-	if rc.items == nil {
-		rc.items = make(map[radialKey]*ui.Bitmap, 16)
-	}
-	if bmp, ok := rc.items[key]; ok {
-		return bmp
-	}
-	if len(rc.items) >= 64 {
-		clear(rc.items)
-	}
-	const size = 64
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	r := uint8(rgb >> 16)
-	g := uint8(rgb >> 8)
-	b := uint8(rgb)
-	stop := float64(sf) / 255.0
-	if stop <= 0.01 {
-		stop = 1.0
-	}
-	half := float64(size) / 2.0
-	for y := range size {
-		dy := (float64(y) + 0.5 - half) / half
-		for x := range size {
-			dx := (float64(x) + 0.5 - half) / half
-			d := math.Hypot(dx, dy)
-			t := d / stop
-			var a uint8
-			if t < 1.0 {
-				a = uint8(math.Round(float64(opa) * (1.0 - t)))
-			}
-			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
-		}
-	}
-	bmp := ui.NewBitmap(img)
-	rc.items[key] = bmp
-	return bmp
 }
 
 func clamp01(v float32) float32 {

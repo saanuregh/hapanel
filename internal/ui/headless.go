@@ -26,9 +26,8 @@ func (p *Panel) ensureHeadless() *ui.Tester {
 		return p.tester
 	}
 	p.headless = true
-	tt := ui.NewTester(p.View, p.logicalW, p.logicalH)
+	tt := ui.NewTester(p.View, float32(p.logicalW), float32(p.logicalH))
 	tt.SetDark(true)
-	tt.SetNoNativeMenus(true)
 	if p.scale != 1 {
 		tt.SetScale(p.scale)
 	}
@@ -36,23 +35,33 @@ func (p *Panel) ensureHeadless() *ui.Tester {
 	return tt
 }
 
-// Advance steps the headless virtual clock by ms in 20ms increments and renders frames.
+// Advance steps the headless virtual clock by ms and renders the resulting frame.
 func (p *Panel) Advance(ms uint32) {
 	tt := p.ensureHeadless()
 	if ms == 0 {
 		tt.Frame()
 		return
 	}
-	var elapsed uint32
-	for elapsed < ms {
-		step := min(uint32(20), ms-elapsed)
-		p.virtualMS += int64(step)
-		if p.motionShouldRun() {
-			p.motionT += float32(step) / 1000.0
-		}
-		tt.Frame()
-		elapsed += step
+	p.virtualMS += int64(ms)
+	if p.motionShouldRun() {
+		p.motionT += float32(ms) / 1000.0
+		bump(&p.motionVer)
 	}
+	if p.activeSpinners > 0 {
+		bump(&p.spinnerVer)
+	}
+	if p.sheet.open {
+		bump(&p.sheetAnimVer)
+	}
+	if p.volHUD.shown {
+		if p.volHUD.fadingOut && p.animNow().Sub(p.volHUD.animStart) >= hudExitDuration {
+			p.volHUD.shown = false
+			p.volHUD.fadingOut = false
+			bump(&p.hudVer)
+		}
+		bump(&p.hudAnimVer)
+	}
+	tt.Advance(time.Duration(ms) * time.Millisecond)
 }
 
 // CaptureRGB renders the current headless frame and returns packed 8-bit R,G,B pixels
@@ -126,6 +135,7 @@ func (p *Panel) RunApp(ctx context.Context, ctrl *view.Controller, display mygo.
 		p.mailbox.wake = func() {
 			win.Update(func() {
 				p.mailbox.Drain()
+				p.scheduleCtrlTick()
 			})
 		}
 		p.mailbox.mu.Unlock()
@@ -133,6 +143,7 @@ func (p *Panel) RunApp(ctx context.Context, ctrl *view.Controller, display mygo.
 		// Drain anything queued before the window finished initializing.
 		win.Update(func() {
 			p.mailbox.Drain()
+			p.scheduleCtrlTick()
 		})
 
 		if onReady != nil {
@@ -195,7 +206,7 @@ func (p *Panel) runningAnims() uint32 {
 	if p.volHUD.animating(now) {
 		n++
 	}
-	if p.pagerSnap.active {
+	if p.pagerScroll.Scrolling() {
 		n++
 	}
 	if p.motionShouldRun() {
@@ -215,32 +226,38 @@ func (p *Panel) stepOnce() uint32 {
 // pointer drives pointer press/move/release in physical pixels for headless tests.
 func (p *Panel) pointer(x, y int32, pressed bool) {
 	tt := p.ensureHeadless()
-	dx := float32(x) / p.scale
-	dy := float32(y) / p.scale
+	pt := ui.Point{X: float32(x) / p.scale, Y: float32(y) / p.scale}
 	if pressed {
 		if !p.pointerOn {
 			p.pointerOn = true
-			p.pointerX, p.pointerY = dx, dy
-			tt.Press(dx, dy)
+			p.pointerX, p.pointerY = pt.X, pt.Y
+			tt.Press(pt, 0)
 		} else {
-			p.pointerX, p.pointerY = dx, dy
-			tt.Move(dx, dy)
+			p.pointerX, p.pointerY = pt.X, pt.Y
+			tt.MoveTo(pt)
 		}
 	} else if p.pointerOn {
 		p.pointerOn = false
-		p.pointerX, p.pointerY = dx, dy
-		tt.Release(dx, dy)
+		p.pointerX, p.pointerY = pt.X, pt.Y
+		tt.Release(pt)
 	}
 }
 
 // swipe performs a touch swipe in physical pixels for headless tests.
 func (p *Panel) swipe(x0, y0, x1, y1 int32, d time.Duration) {
 	tt := p.ensureHeadless()
-	tt.Swipe(
-		float32(x0)/p.scale, float32(y0)/p.scale,
-		float32(x1)/p.scale, float32(y1)/p.scale,
-		d,
-	)
+	steps := max(2, int(d/(16*time.Millisecond)))
+	start := ui.Point{X: float32(x0) / p.scale, Y: float32(y0) / p.scale}
+	end := ui.Point{X: float32(x1) / p.scale, Y: float32(y1) / p.scale}
+	tt.FingerDown(start)
+	for i := 1; i <= steps; i++ {
+		frac := float32(i) / float32(steps)
+		tt.FingerMove(ui.Point{
+			X: start.X + (end.X-start.X)*frac,
+			Y: start.Y + (end.Y-start.Y)*frac,
+		})
+	}
+	tt.FingerUp(end)
 }
 
 // volumeKey injects a hardware volume key press in headless tests.

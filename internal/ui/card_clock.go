@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/dashboard"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-func (p *Panel) buildClockCard(c *ui.Context, page, section, cardIdx int, width float32, ck view.ClockView) {
+func (p *Panel) buildClockCard(page, section, cardIdx int, width float32, ck view.ClockView) {
 	const pad float32 = 14
 	innerW := max(float32(20), width-2*pad)
 	padTop := pad
@@ -17,18 +18,25 @@ func (p *Panel) buildClockCard(c *ui.Context, page, section, cardIdx int, width 
 		padTop = 10
 	}
 
-	card := ui.Column(c.Key(fmt.Sprintf("clock-%d-%d-%d", page, section, cardIdx))).
-		Width(width).Padding(padTop, pad, pad, pad).Gap(4).
-		AlignItems(ui.Center).Radius(radiusLogical)
-	if ck.Background {
-		card.Background(whiteAlpha(opaCard)).Border(hairlineW, whiteAlpha(opaBorder))
+	attrs := []s.Attr{
+		s.Width(width),
+		s.Padding(padTop, pad, pad, pad),
+		s.Gap(4),
+		s.Align(s.Center),
+		s.Radius(radiusLogical),
 	}
-
-	hour, minute, second := p.clockH, p.clockM, p.clockS
+	if ck.Background {
+		attrs = append(attrs,
+			s.Background(whiteAlpha(opaCard)),
+			s.BorderWidth(hairlineW),
+			s.BorderColor(whiteAlpha(opaBorder)),
+		)
+	}
+	card := ui.Column().Key(fmt.Sprintf("clock-%d-%d-%d", page, section, cardIdx)).Style(attrs...)
 
 	card.Children(func() {
 		if ck.Title != "" {
-			labelText(c, ck.Title, 13.5, 600, colMuted).Width(innerW).SingleLine()
+			labelText(ck.Title, 13.5, 600, colMuted).Style(s.Width(innerW), s.SingleLine(true))
 		}
 
 		if ck.Analog {
@@ -46,43 +54,52 @@ func (p *Panel) buildClockCard(c *ui.Context, page, section, cardIdx int, width 
 			ticks := ck.Ticks
 			border := ck.Border
 			secs := ck.Seconds
-			ui.Row(c).Width(innerW).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(faceLog, faceLog).Draw(func(pt *ui.Painter, r ui.Rect) {
-					paintAnalogClock(pt, r, ticks, border, secs, hour, minute, second)
+			ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+				face := ui.Box().Style(s.Width(faceLog), s.Height(faceLog))
+				face.Draw(func(pt *ui.Painter, r ui.Rect) {
+					paintAnalogClock(pt, r, ticks, border, secs, p.clockH, p.clockM, p.clockS)
+				})
+				ui.Effect(func() {
+					_ = p.clockVer.Get()
+					face.Repaint()
 				})
 			})
 		} else {
-			var timeStr string
-			if ck.TwelveHour {
-				h12 := (hour+11)%12 + 1
-				timeStr = fmt.Sprintf("%d:%02d", h12, minute)
-			} else {
-				timeStr = fmt.Sprintf("%02d:%02d", hour, minute)
-			}
-			d := computeClockDigits(width, ck, timeStr)
-			ui.Row(c).Width(innerW).Justify(ui.Center).AlignItems(ui.End).Gap(4).Children(func() {
-				labelText(c, timeStr, d, 600, colText).LetterSpacing(-1).FontFeatures("tnum").NoWrap()
-				if ck.Seconds || ck.TwelveHour {
-					ui.Column(c).Justify(ui.End).AlignItems(ui.Start).Padding(0, 0, d*0.16, 0).Children(func() {
-						if ck.TwelveHour {
-							ap := "PM"
-							if hour < 12 {
-								ap = "AM"
-							}
-							labelText(c, ap, max(float32(10), d*0.30), 700, colMuted).NoWrap()
-						}
-						if ck.Seconds {
-							secStr := fmt.Sprintf("%02d", second)
-							labelText(c, secStr, max(float32(10), d*0.42), 600, colMuted).
-								Width(d * 0.62).FontFeatures("tnum").NoWrap()
-						}
-					})
+			ui.Dynamic(func() {
+				_ = p.clockVer.Get()
+				hour, minute, second := p.clockH, p.clockM, p.clockS
+				var timeStr string
+				if ck.TwelveHour {
+					h12 := (hour+11)%12 + 1
+					timeStr = fmt.Sprintf("%d:%02d", h12, minute)
+				} else {
+					timeStr = fmt.Sprintf("%02d:%02d", hour, minute)
 				}
+				d := computeClockDigits(width, ck, timeStr)
+				ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.End), s.Gap(4)).Children(func() {
+					labelText(timeStr, d, 600, colText).Style(s.LetterSpacing(-1), s.FontFeatures("tnum"), s.NoWrap(true))
+					if ck.Seconds || ck.TwelveHour {
+						ui.Column().Style(s.Justify(s.End), s.Align(s.Start), s.Padding(0, 0, d*0.16, 0)).Children(func() {
+							if ck.TwelveHour {
+								ap := "PM"
+								if hour < 12 {
+									ap = "AM"
+								}
+								labelText(ap, max(float32(10), d*0.30), 700, colMuted).Style(s.NoWrap(true))
+							}
+							if ck.Seconds {
+								secStr := fmt.Sprintf("%02d", second)
+								labelText(secStr, max(float32(10), d*0.42), 600, colMuted).
+									Style(s.Width(d*0.62), s.FontFeatures("tnum"), s.NoWrap(true))
+							}
+						})
+					}
+				})
 			})
 		}
 
 		if ck.Date != "" {
-			labelText(c, ck.Date, 16, 600, colMuted).Width(innerW).TextAlign(ui.Center).SingleLine()
+			labelText(ck.Date, 16, 600, colMuted).Style(s.Width(innerW), s.TextAlign(s.Center), s.SingleLine(true))
 		}
 	})
 }
@@ -95,13 +112,8 @@ func computeClockDigits(width float32, ck view.ClockView, sample string) float32
 	case dashboard.ClockSizeMedium:
 		asked = 64
 	}
-	// Estimate normalized advance ratio using Go shaping at 46px reference size.
-	glyphs := ui.Shape(sample, ui.Font{Family: fontFamilyText, Size: 46, Weight: 600})
-	var refW float32
-	if len(glyphs) > 0 {
-		last := glyphs[len(glyphs)-1]
-		refW = last.X + last.Advance
-	}
+	layout := ui.ShapeText(sample, s.Of(s.Font(fontFamilyText), s.FontSize(46), s.FontWeight(600)), 0)
+	refW := layout.Width
 	span := float32(2.6)
 	if refW > 0 {
 		span = refW / 46.0

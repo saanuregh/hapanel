@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/view"
@@ -20,28 +21,31 @@ type sheetUIState struct {
 	data           view.SheetView
 	openAt         time.Time
 	entityKey      string
-	scroll         ui.ScrollState
+	scroll         *ui.ScrollState
 	sliderPressing bool
 	sliderDragged  float32
 }
 
 func (p *Panel) updateSheetState(open bool, s view.SheetView) {
 	now := p.animNow()
+	if p.sheet.scroll == nil {
+		p.sheet.scroll = ui.NewScrollState()
+	}
 	if !open {
 		p.sheet.open = false
 		p.sheet.sliderPressing = false
 		p.sheet.entityKey = ""
-		p.sheet.scroll = ui.ScrollState{}
+		p.sheet.scroll.ScrollTo(0, 0)
 		return
 	}
 	wasOpen := p.sheet.open
 	key := fmt.Sprintf("%d:%s", s.Kind, s.Name)
 	if !wasOpen {
 		p.sheet.openAt = now
-		p.sheet.scroll = ui.ScrollState{}
+		p.sheet.scroll.ScrollTo(0, 0)
 		p.sheet.sliderPressing = false
 	} else if key != p.sheet.entityKey {
-		p.sheet.scroll = ui.ScrollState{}
+		p.sheet.scroll.ScrollTo(0, 0)
 		p.sheet.sliderPressing = false
 	}
 	p.sheet.open = true
@@ -57,15 +61,8 @@ func (p *Panel) sheetAnimating(now time.Time) bool {
 	return elapsed >= 0 && elapsed < sheetSlideDuration
 }
 
-func (p *Panel) buildSheetOverlay(c *ui.Context, winW, winH float32) {
-	if !p.sheet.open {
-		return
-	}
-	s := p.sheet.data
-	now := p.animNow()
-	elapsed := now.Sub(p.sheet.openAt)
-
-	// Open transition: scrim fade (160ms) + drawer lift (180ms).
+func (p *Panel) sheetTransition() (scrimAlpha, slideOffset float32) {
+	elapsed := p.animNow().Sub(p.sheet.openAt)
 	scrimT := float32(1)
 	slideT := float32(1)
 	if elapsed < sheetScrimDuration {
@@ -73,83 +70,110 @@ func (p *Panel) buildSheetOverlay(c *ui.Context, winW, winH float32) {
 	}
 	if elapsed < sheetSlideDuration {
 		slideT = ui.EaseOut(clamp01(float32(elapsed) / float32(sheetSlideDuration)))
-		if !p.headless {
-			c.AnimationFrame()
-		}
 	}
+	return (153.0 / 255.0) * scrimT, 48.0 * (1.0 - slideT)
+}
 
-	scrimAlpha := (153.0 / 255.0) * scrimT
-	slideOffset := 48.0 * (1.0 - slideT)
-
-	const padH float32 = 18
-	innerW := max(float32(120), winW-2*padH)
-	maxPanelH := max(float32(160), winH-70)
-
-	ui.Overlay(c, func() {
-		scrim := ui.Column(c.Key("sheet-scrim")).
-			Absolute().Top(0).Left(0).Right(0).Bottom(0).
-			Justify(ui.End).AlignItems(ui.Stretch).
-			Background(colScrim.Alpha(scrimAlpha)).Modal()
-
-		if scrim.OverlayShortcut(0, ui.KeyEscape) {
-			p.closeSheetFromUI()
+func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
+	ui.Dynamic(func() {
+		_ = p.sheetVer.Get()
+		if !p.sheet.open {
+			return
 		}
-		if scrim.OverlayShortcut(0, ui.KeyVolumeUp) {
-			p.emit(view.Event{Kind: view.EventVolumeStep, Index: 1})
-		}
-		if scrim.OverlayShortcut(0, ui.KeyVolumeDown) {
-			p.emit(view.Event{Kind: view.EventVolumeStep, Index: -1})
-		}
-		if scrim.OverlayShortcut(0, ui.KeyMute) {
-			p.emit(view.Event{Kind: view.EventVolumeToggleMute})
+		winW, winH := p.resolveSize(sizeReader)
+		s := p.sheet.data
+
+		if !p.headless && p.sheetAnimating(p.animNow()) {
+			ui.OnFrame(func(ui.Frame) bool {
+				bump(&p.sheetAnimVer)
+				return p.sheetAnimating(p.animNow())
+			})
 		}
 
-		scrim.Children(func() {
-			drawer := ui.Column(c.Key("sheet-panel")).
-				Width(winW).MaxHeight(maxPanelH).
-				Top(slideOffset).
-				Radius(28, 28, 0, 0).
-				Background(colSheet).
-				Border(1, whiteAlpha(opaLine)).
-				Clip()
+		const padH float32 = 18
+		innerW := max(float32(120), winW-2*padH)
+		maxPanelH := max(float32(160), winH-70)
 
-			if drawer.PressedOutside() {
+		ui.Overlay(func() {
+			scrim := ui.Column().Key("sheet-scrim").
+				Style(
+					style.Position(style.Absolute),
+					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+					style.Justify(style.End), style.Align(style.Stretch),
+					style.Background(func() style.Color {
+						_ = p.sheetAnimVer.Get()
+						alpha, _ := p.sheetTransition()
+						return colScrim.Alpha(alpha)
+					}),
+				).Modal()
+
+			scrim.OverlayShortcut(0, ui.KeyEscape, func() {
 				p.closeSheetFromUI()
-			}
+			})
+			scrim.OverlayShortcut(0, ui.KeyVolumeUp, func() {
+				p.emit(view.Event{Kind: view.EventVolumeStep, Index: 1})
+			})
+			scrim.OverlayShortcut(0, ui.KeyVolumeDown, func() {
+				p.emit(view.Event{Kind: view.EventVolumeStep, Index: -1})
+			})
+			scrim.OverlayShortcut(0, ui.KeyMute, func() {
+				p.emit(view.Event{Kind: view.EventVolumeToggleMute})
+			})
 
-			drawer.Children(func() {
-				scroller := ui.Scroll(c.Key("sheet-scroll")).
-					TrackScroll(&p.sheet.scroll).
-					Width(winW).MaxHeight(maxPanelH-14).
-					Margin(14, 0, 0, 0)
+			scrim.Children(func() {
+				drawer := ui.Column().Key("sheet-panel").
+					Style(
+						style.Width(winW),
+						style.MaxHeight(maxPanelH),
+						style.Top(func() float32 {
+							_ = p.sheetAnimVer.Get()
+							_, offset := p.sheetTransition()
+							return offset
+						}),
+						style.Background(colSheet),
+						style.BorderWidth(1),
+						style.BorderColor(whiteAlpha(opaLine)),
+						style.Overflow(style.Clip),
+						style.Radius(28, 28, 0, 0),
+					)
 
-				scroller.Children(func() {
-					ui.Column(c).Width(winW).Padding(0, padH, 36, padH).Gap(16).Children(func() {
-						// 40x5 grab handle.
-						ui.Row(c).Size(innerW, 5).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(40, 5).Radius(2.5).Background(whiteAlpha(opaHandle))
+				drawer.OnPressOutside(func() {
+					p.closeSheetFromUI()
+				})
+
+				drawer.Children(func() {
+					scroller := ui.ScrollView().Key("sheet-scroll").
+						TrackScroll(p.sheet.scroll).
+						Style(style.Width(winW), style.MaxHeight(maxPanelH-14), style.Margin(14, 0, 0, 0))
+
+					scroller.Children(func() {
+						ui.Column().Style(style.Width(winW), style.Padding(0, padH, 36, padH), style.Gap(16)).Children(func() {
+							// 40x5 grab handle.
+							ui.Row().Style(style.Width(innerW), style.Height(5), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+								ui.Box().Style(style.Width(40), style.Height(5), style.Radius(2.5), style.Background(whiteAlpha(opaHandle)))
+							})
+
+							// Header row: 46px icon + name/since + 36px close button.
+							p.buildSheetHeader(innerW, s)
+
+							// Big value & controls (non-weather).
+							if s.Kind != look.SheetWeather {
+								p.buildSheetBigValue(innerW, s)
+								p.buildSheetControls(innerW, s)
+							}
+
+							// History or weather body.
+							if s.Kind != look.SheetWeather {
+								p.buildSheetHistory(innerW, s)
+							} else {
+								p.buildSheetWeather(innerW, s)
+							}
+
+							// Detail key-value rows.
+							if len(s.Details) > 0 {
+								p.buildSheetDetails(innerW, s)
+							}
 						})
-
-						// Header row: 46px icon + name/since + 36px close button.
-						p.buildSheetHeader(c, innerW, s)
-
-						// Big value & controls (non-weather).
-						if s.Kind != look.SheetWeather {
-							p.buildSheetBigValue(c, innerW, s)
-							p.buildSheetControls(c, innerW, s)
-						}
-
-						// History or weather body.
-						if s.Kind != look.SheetWeather {
-							p.buildSheetHistory(c, innerW, s)
-						} else {
-							p.buildSheetWeather(c, innerW, s)
-						}
-
-						// Detail key-value rows.
-						if len(s.Details) > 0 {
-							p.buildSheetDetails(c, innerW, s)
-						}
 					})
 				})
 			})
@@ -160,55 +184,59 @@ func (p *Panel) buildSheetOverlay(c *ui.Context, winW, winH float32) {
 func (p *Panel) closeSheetFromUI() {
 	p.sheet.open = false
 	p.sheet.sliderPressing = false
+	bump(&p.sheetVer)
 	p.emit(view.Event{Kind: view.EventSheetClosed})
 }
 
-func (p *Panel) buildSheetHeader(c *ui.Context, innerW float32, s view.SheetView) {
-	ui.Row(c).Width(innerW).AlignItems(ui.Center).Gap(12).Children(func() {
-		bubble := ui.Box(c).Size(46, 46).Radius(23).Center()
+func (p *Panel) buildSheetHeader(innerW float32, s view.SheetView) {
+	ui.Row().Style(style.Width(innerW), style.Align(style.Center), style.Gap(12)).Children(func() {
+		bubbleBg := whiteAlpha(opaWell)
 		icoCol := colMuted
 		if s.On {
-			bubble.Background(rgbAlpha(s.Accent, 56))
+			bubbleBg = rgbAlpha(s.Accent, 56)
 			icoCol = rgbColor(s.Accent)
-		} else {
-			bubble.Background(whiteAlpha(opaWell))
 		}
-		bubble.Children(func() { iconText(c, s.Icon, 24, icoCol) })
+		bubble := ui.Box().Style(style.Width(46), style.Height(46), style.Radius(23), style.Background(bubbleBg), style.Align(style.Center), style.Justify(style.Center))
+		bubble.Children(func() { iconText(s.Icon, 24, icoCol) })
 
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			labelText(c, s.Name, 18, 600, colText).FillWidth().SingleLine()
+		ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
+			labelText(s.Name, 18, 600, colText).Style(style.Width(style.Fill), style.SingleLine(true))
 			if s.ActionError != "" {
-				labelText(c, s.ActionError, 13.5, 400, colErrorText).FillWidth().SingleLine()
+				labelText(s.ActionError, 13.5, 400, colErrorText).Style(style.Width(style.Fill), style.SingleLine(true))
 			} else {
-				labelText(c, s.Since, 13.5, 400, colMuted).FillWidth().SingleLine()
+				labelText(s.Since, 13.5, 400, colMuted).Style(style.Width(style.Fill), style.SingleLine(true))
 			}
 		})
 
-		cls := ui.Box(c.Key("sheet-close")).Size(36, 36).Radius(18).
-			Background(whiteAlpha(opaBorder)).Center()
-		if cls.Clicked() {
+		cls := ui.Box().Key("sheet-close").Style(
+			style.Width(36), style.Height(36), style.Radius(18),
+			style.Background(whiteAlpha(opaBorder)),
+			style.Align(style.Center), style.Justify(style.Center),
+			pressedCardStyle(hairlineW),
+		)
+		cls.OnClick(func() {
 			p.closeSheetFromUI()
-		}
-		if cls.Pressed() {
-			cls.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-		}
-		cls.Children(func() { iconText(c, mdiClose, 20, colMuted) })
+		})
+		cls.Children(func() { iconText(mdiClose, 20, colMuted) })
 	})
 }
 
-func (p *Panel) buildSheetBigValue(c *ui.Context, innerW float32, s view.SheetView) {
-	valText := s.Value
-	if p.sheet.sliderPressing {
-		valText = fmt.Sprintf("%d%%", int(math.Round(float64(p.sheet.sliderDragged)*100)))
-	}
-	valCol := colFaint
-	if s.Available {
-		valCol = colText
-	}
-	ui.Row(c).Width(innerW).AlignItems(ui.Start).Gap(2).Children(func() {
-		labelText(c, valText, 46, 600, valCol).LetterSpacing(-1.5).SingleLine()
-		if s.Unit != "" && !p.sheet.sliderPressing {
-			labelText(c, s.Unit, 18, 500, colMuted).Padding(6, 0, 0, 0).SingleLine()
+func (p *Panel) buildSheetBigValue(innerW float32, s view.SheetView) {
+	ui.Dynamic(func() {
+		_ = p.sheetSliderVer.Get()
+		valText := s.Value
+		if p.sheet.sliderPressing {
+			valText = fmt.Sprintf("%d%%", int(math.Round(float64(p.sheet.sliderDragged)*100)))
 		}
+		valCol := colFaint
+		if s.Available {
+			valCol = colText
+		}
+		ui.Row().Style(style.Width(innerW), style.Align(style.Start), style.Gap(2)).Children(func() {
+			labelText(valText, 46, 600, valCol).Style(style.LetterSpacing(-1.5), style.SingleLine(true))
+			if s.Unit != "" && !p.sheet.sliderPressing {
+				labelText(s.Unit, 18, 500, colMuted).Style(style.Padding(6, 0, 0, 0), style.SingleLine(true))
+			}
+		})
 	})
 }

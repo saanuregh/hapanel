@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/art"
 	"github.com/saanuregh/hapanel/internal/view"
@@ -50,7 +51,7 @@ func bgraToBitmap(a art.Shaped) *ui.Bitmap {
 	return ui.NewBitmap(img)
 }
 
-func (p *Panel) buildMediaCard(c *ui.Context, page, section, cardIdx int, width float32, m view.MediaView) {
+func (p *Panel) buildMediaCard(page, section, cardIdx int, width float32, m view.MediaView) {
 	if !m.Active {
 		return
 	}
@@ -58,52 +59,50 @@ func (p *Panel) buildMediaCard(c *ui.Context, page, section, cardIdx int, width 
 	const padL float32 = 16
 	textW := max(float32(40), width-padL-cardH-8)
 
-	card := ui.Box(c.Key(fmt.Sprintf("media-%d-%d-%d", page, section, cardIdx))).
-		Size(width, cardH).Radius(radiusLogical).Border(hairlineW, whiteAlpha(opaBorder)).Clip()
-
+	bg := whiteAlpha(opaCard)
 	if m.HasArt {
-		card.Background(rgbColor(m.Tint))
-	} else {
-		card.Background(whiteAlpha(opaCard))
+		bg = rgbColor(m.Tint)
 	}
+	card := ui.Box().Key(fmt.Sprintf("media-%d-%d-%d", page, section, cardIdx)).
+		Style(s.Width(width), s.Height(cardH), s.Radius(radiusLogical), s.Background(bg), s.BorderWidth(hairlineW), s.BorderColor(whiteAlpha(opaBorder)), s.Overflow(s.Clip))
 
 	artBmp := p.mediaArtBitmap(m)
 
 	card.Children(func() {
 		if artBmp != nil {
-			ui.Image(c, artBmp).Absolute().Left(width-cardH).Top(0).Size(cardH, cardH).
-				Fit(ui.FillBox).PassThrough()
+			ui.Image(artBmp).
+				Fit(ui.FillBox).Style(s.Position(s.Absolute), s.Left(width-cardH), s.Top(0), s.Width(cardH), s.Height(cardH)).
+				PassThrough(true)
 		} else {
 			const fbPad float32 = 8
 			fbSz := cardH - 2*fbPad
-			ui.Box(c).Absolute().Left(width-fbSz-fbPad).Top(fbPad).Size(fbSz, fbSz).
-				Radius(12).Background(whiteAlpha(opaWell)).Center().PassThrough().Children(func() {
-				iconText(c, mdiSpeaker, 44, colMuted)
+			ui.Box().Style(s.Position(s.Absolute), s.Left(width-fbSz-fbPad), s.Top(fbPad), s.Width(fbSz), s.Height(fbSz), s.Radius(12), s.Background(whiteAlpha(opaWell)), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
+				iconText(mdiSpeaker, 44, colMuted)
 			})
 		}
 
 		// Title & artist.
-		ui.Column(c).Absolute().Left(padL).Top(12).Width(textW).Gap(2).PassThrough().Children(func() {
-			ui.Row(c).Width(textW).AlignItems(ui.Center).Gap(6).PassThrough().Children(func() {
-				iconText(c, mdiMusic, 17, colGood)
-				labelText(c, m.Title, 18, 600, colText).Grow(1).SingleLine()
+		ui.Column().Style(s.Position(s.Absolute), s.Left(padL), s.Top(12), s.Width(textW), s.Gap(2)).PassThrough(true).Children(func() {
+			ui.Row().Style(s.Width(textW), s.Align(s.Center), s.Gap(6)).PassThrough(true).Children(func() {
+				iconText(mdiMusic, 17, colGood)
+				labelText(m.Title, 18, 600, colText).Style(s.Grow(1), s.SingleLine(true))
 			})
-			labelText(c, m.Artist, 13.5, 400, colMuted).Width(textW).SingleLine()
+			labelText(m.Artist, 13.5, 400, colMuted).Style(s.Width(textW), s.SingleLine(true))
 		})
 
 		// Transport controls.
-		ui.Row(c).Absolute().Left(6).Top(cardH - 16 - 44).Height(44).AlignItems(ui.Center).Children(func() {
-			p.buildMediaBtn(c, "prev", mdiPrev, 28, m.PrevAction, func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Left(6), s.Top(cardH-16-44), s.Height(44), s.Align(s.Center)).Children(func() {
+			p.buildMediaBtn("prev", mdiPrev, 28, m.PrevAction, func() {
 				p.emit(view.Event{Kind: view.EventCardAction, Page: page, Section: section, Card: cardIdx, Name: "media", Value: "media_previous_track"})
 			})
 			playGlyph := mdiPlay
 			if m.Playing {
 				playGlyph = mdiPause
 			}
-			p.buildMediaBtn(c, "play", playGlyph, 34, m.PlayAction, func() {
+			p.buildMediaBtn("play", playGlyph, 34, m.PlayAction, func() {
 				p.emit(view.Event{Kind: view.EventCardAction, Page: page, Section: section, Card: cardIdx, Name: "media", Value: "media_play_pause"})
 			})
-			p.buildMediaBtn(c, "next", mdiNext, 28, m.NextAction, func() {
+			p.buildMediaBtn("next", mdiNext, 28, m.NextAction, func() {
 				p.emit(view.Event{Kind: view.EventCardAction, Page: page, Section: section, Card: cardIdx, Name: "media", Value: "media_next_track"})
 			})
 		})
@@ -116,34 +115,39 @@ func (p *Panel) buildMediaCard(c *ui.Context, page, section, cardIdx int, width 
 			if m.Playing {
 				fillCol = colText
 			}
-			ui.Box(c).Absolute().Left(padL).Top(cardH-14).Size(textW, barH).Radius(barH / 2).
-				Background(whiteAlpha(opaTrack)).PassThrough().Children(func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(padL), s.Top(cardH-14), s.Width(textW), s.Height(barH), s.Radius(barH/2), s.Background(whiteAlpha(opaTrack))).PassThrough(true).Children(func() {
 				if fillW > 0.5 {
-					ui.Box(c).Absolute().Left(0).Top(0).Size(fillW, barH).Radius(barH / 2).
-						Background(fillCol).PassThrough()
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(fillW), s.Height(barH), s.Radius(barH/2), s.Background(fillCol)).PassThrough(true)
 				}
 			})
 		}
 	})
 }
 
-func (p *Panel) buildMediaBtn(c *ui.Context, key, glyph string, iconSize float32, action view.ActionState, onClick func()) {
-	btn := ui.Box(c.Key(key)).Size(48, 44).Radius(22).Center()
-	if btn.Clicked() {
+func (p *Panel) buildMediaBtn(key, glyph string, iconSize float32, action view.ActionState, onClick func()) {
+	attrs := []s.Attr{
+		s.Width(48), s.Height(44), s.Radius(22),
+		s.Align(s.Center), s.Justify(s.Center),
+		pressedCardStyle(hairlineW),
+	}
+	if action == view.ActionError {
+		attrs = append(attrs,
+			s.Background(rgbAlpha(rgbBad, 0x30)),
+			s.BorderWidth(hairlineW),
+			s.BorderColor(rgbAlpha(rgbBad, opaErrBdr)),
+		)
+	}
+	btn := ui.Box().Key(key).Style(attrs...)
+	btn.OnClick(func() {
 		onClick()
-	}
-	if btn.Pressed() {
-		btn.Background(whiteAlpha(opaPressed)).Border(hairlineW, whiteAlpha(opaPressedBdr))
-	} else if action == view.ActionError {
-		btn.Background(rgbAlpha(rgbBad, 0x30)).Border(hairlineW, rgbAlpha(rgbBad, opaErrBdr))
-	}
+	})
 
 	switch action {
 	case view.ActionBusy:
 		p.drawBusySpinner(btn, 22, 2.5, colText)
 	case view.ActionError:
-		btn.Children(func() { iconText(c, mdiError, iconSize, colBad) })
+		btn.Children(func() { iconText(mdiError, iconSize, colBad) })
 	default:
-		btn.Children(func() { iconText(c, glyph, iconSize, colText) })
+		btn.Children(func() { iconText(glyph, iconSize, colText) })
 	}
 }

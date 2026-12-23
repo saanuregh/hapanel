@@ -6,253 +6,266 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-const (
-	pagerSnapDuration    = 220 * time.Millisecond
-	pagerSettleDelay     = 80 * time.Millisecond
-	pagerThrowFactor     = 0.12 // seconds of velocity projection (~LVGL scroll_throw=14)
-	pagerCommitThreshold = 0.50 // half-page snap threshold after velocity projection
-)
+const pagerMinDragFraction = 0.12 // ignore tiny accidental brushes (<12% page width)
+
+type cardSlot struct {
+	data view.CardView
+	ver  ui.Signal[uint64]
+}
 
 type pageSlot struct {
 	page   view.PageView
 	built  bool
-	scroll ui.ScrollState
+	scroll *ui.ScrollState
+	ver    ui.Signal[uint64]
+	cards  []*cardSlot
 }
 
-type pagerSnapState struct {
-	active    bool
-	startAt   time.Time
-	fromX     float32
-	targetX   float32
-	targetIdx int
-}
-
-func (p *Panel) buildPager(c *ui.Context, winW, pagerH float32) {
-	total := p.totalPages()
-	if total <= 0 {
-		return
+func (ps *pageSlot) rebuildCards(pv view.PageView) {
+	var total int
+	for _, sec := range pv.Sections {
+		for _, row := range sec.Rows {
+			total += len(row.Cells)
+		}
 	}
+	cards := make([]*cardSlot, 0, total)
+	for _, sec := range pv.Sections {
+		for _, row := range sec.Rows {
+			for _, cell := range row.Cells {
+				cards = append(cards, &cardSlot{data: cell})
+			}
+		}
+	}
+	ps.cards = cards
+}
 
-	p.stepPagerSnap(c, winW, total, c.Now())
+func pageLayoutMatches(a, b view.PageView) bool {
+	if len(a.Sections) != len(b.Sections) {
+		return false
+	}
+	for si := range a.Sections {
+		sa, sb := a.Sections[si], b.Sections[si]
+		if sa.Title != sb.Title || sa.Subtitle != sb.Subtitle || sa.LargeTitle != sb.LargeTitle {
+			return false
+		}
+		if len(sa.Rows) != len(sb.Rows) {
+			return false
+		}
+		for ri := range sa.Rows {
+			ra, rb := sa.Rows[ri], sb.Rows[ri]
+			if len(ra.Cells) != len(rb.Cells) {
+				return false
+			}
+			for ci := range ra.Cells {
+				ca, cb := ra.Cells[ci], rb.Cells[ci]
+				if ca.Kind != cb.Kind || ca.Span != cb.Span || ca.Card != cb.Card {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
 
-	scroller := ui.ScrollHorizontal(c.Key("pager")).
-		TrackScroll(&p.pagerScroll).
-		Absolute().Left(0).Top(stripLogical).Size(winW, pagerH)
+func (p *Panel) buildPager(sizeReader ui.Reader[ui.Size]) {
+	ui.Dynamic(func() {
+		_ = p.layoutVer.Get()
+		total := p.totalPages()
+		if total <= 0 {
+			return
+		}
+		winW, winH := p.resolveSize(sizeReader)
+		pagerH := max(float32(40), winH-stripLogical)
 
-	scroller.Children(func() {
-		ui.Row(c).Height(pagerH).Children(func() {
+		watchReady := false
+		ui.Watch(func() float32 {
+			return p.pagerScroll.X()
+		}, func(curX, _ float32) {
+			if !watchReady {
+				watchReady = true
+				return
+			}
+			p.onPagerScrollX(curX, winW)
+		})
+		ui.Watch(func() bool {
+			return p.pagerScroll.Scrolling()
+		}, func(scrolling, prev bool) {
+			if !scrolling || prev {
+				return
+			}
+			if p.pagerDragMaxDelta > 0.5 && p.pagerDragMaxDelta < winW*pagerMinDragFraction {
+				expectedX := float32(p.currentPage) * winW
+				p.pagerDragMaxDelta = 0
+				p.pagerScroll.ScrollTo(expectedX, 0, ui.Animation{
+					Duration: 180 * time.Millisecond,
+					Ease:     ui.EaseOut,
+				})
+			}
+		})
+
+		scroller := ui.Row().Key("pager").
+			ScrollSnap(s.SnapPaged).
+			Style(s.Overflow(s.ScrollX), s.Position(s.Absolute), s.Left(0), s.Top(stripLogical), s.Width(winW), s.Height(pagerH)).
+			TrackScroll(p.pagerScroll)
+
+		scroller.Children(func() {
 			for i := range p.pages {
-				p.buildPageSlot(c, i, winW, pagerH)
+				p.buildPageSlot(i, winW, pagerH)
 			}
 			if p.statsEnabled {
-				ui.Scroll(c.Key("stats-scroll")).TrackScroll(&p.statsScroll).
-					Size(winW, pagerH).Children(func() {
-					p.buildStatsPage(c, winW)
+				ui.ScrollView().Key("stats-scroll").TrackScroll(p.statsScroll).
+					Style(s.Width(winW), s.Height(pagerH), s.NoShrink(true), s.SnapAlign(s.Start)).Children(func() {
+					p.buildStatsPage(winW)
 				})
 			}
 		})
 	})
 }
 
-func (p *Panel) stepPagerSnap(c *ui.Context, pageW float32, total int, now time.Time) {
+func (p *Panel) onPagerScrollX(curX, pageW float32) {
+	total := p.totalPages()
 	if pageW <= 0 || total <= 0 {
 		return
 	}
-	animNow := p.animNow()
-	if p.pagerSnap.active {
-		elapsed := animNow.Sub(p.pagerSnap.startAt)
-		if elapsed >= pagerSnapDuration {
-			p.pagerScroll.X = p.pagerSnap.targetX
-			p.pagerLastX = p.pagerSnap.targetX
-			p.pagerSnap.active = false
-		} else {
-			t := ui.EaseOut(clamp01(float32(elapsed) / float32(pagerSnapDuration)))
-			p.pagerScroll.X = p.pagerSnap.fromX + (p.pagerSnap.targetX-p.pagerSnap.fromX)*t
-			p.pagerLastX = p.pagerScroll.X
-			if !p.headless {
-				c.AnimationFrame()
-			}
+	if !p.pagerScroll.Scrolling() {
+		delta := float32(math.Abs(float64(curX - float32(p.currentPage)*pageW)))
+		if delta > p.pagerDragMaxDelta {
+			p.pagerDragMaxDelta = delta
 		}
+	}
+	idx := int(math.Round(float64(curX / pageW)))
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= total {
+		idx = total - 1
+	}
+	if math.Abs(float64(curX-float32(idx)*pageW)) > 1.0 {
 		return
 	}
-
-	expectedX := float32(p.currentPage) * pageW
-	curX := p.pagerScroll.X
-	step := curX - p.pagerLastX
-
-	// Detect movement away from resting page position.
-	if math.Abs(float64(step)) > 0.5 {
-		dt := now.Sub(p.pagerMovedAt).Seconds()
-		var speed float32
-		if p.pagerDragging && dt > 0.001 && dt < 0.2 {
-			speed = step / float32(dt)
-		}
-
-		// Detect fling deceleration (speed strictly slowing in the same direction)
-		// or crossing nearly a full page to enforce scroll_one immediately.
-		decelerating := p.pagerDragging && p.pagerLastSpeed != 0 &&
-			((speed > 0 && p.pagerLastSpeed > 0 && speed < p.pagerLastSpeed*0.985) ||
-				(speed < 0 && p.pagerLastSpeed < 0 && speed > p.pagerLastSpeed*0.985))
-
-		p.pagerLastX = curX
-		p.pagerMovedAt = now
-		p.pagerMovedAnimAt = animNow
-		p.pagerDragging = true
-		if speed != 0 {
-			p.pagerLastSpeed = speed
-		}
-
-		delta := curX - expectedX
-		if decelerating || math.Abs(float64(delta)) >= float64(pageW*0.95) {
-			p.commitPagerSnap(pageW, total, animNow, p.pagerLastSpeed)
-			return
-		}
-		if !p.headless {
-			c.After(pagerSettleDelay)
-		}
-		return
+	if !p.pagerScroll.Scrolling() {
+		p.pagerDragMaxDelta = 0
 	}
-
-	if p.pagerDragging && math.Abs(float64(curX-expectedX)) > 0.5 {
-		elapsed := max(now.Sub(p.pagerMovedAt), animNow.Sub(p.pagerMovedAnimAt))
-		if elapsed >= pagerSettleDelay {
-			p.commitPagerSnap(pageW, total, animNow, p.pagerLastSpeed)
-		} else if !p.headless {
-			c.After(pagerSettleDelay - elapsed)
-		}
-		return
-	}
-
-	p.pagerDragging = false
-	p.pagerLastSpeed = 0
-	if math.Abs(float64(curX-expectedX)) > 0.5 {
-		p.pagerScroll.X = expectedX
-		p.pagerLastX = expectedX
+	if idx != p.currentPage {
+		p.currentPage = idx
+		p.pageIdxSig.Set(idx)
+		p.setStatsShown(p.statsEnabled && idx == len(p.pages))
+		p.emit(view.Event{Kind: view.EventPageChanged, Page: idx})
 	}
 }
 
-func (p *Panel) commitPagerSnap(pageW float32, total int, animNow time.Time, velX float32) {
-	p.pagerDragging = false
-	p.pagerLastSpeed = 0
-	expectedX := float32(p.currentPage) * pageW
-	delta := p.pagerScroll.X - expectedX
-	projected := delta + velX*pagerThrowFactor
-	thresh := pageW * pagerCommitThreshold
-
-	target := p.currentPage
-	if projected >= thresh && p.currentPage+1 < total {
-		target = p.currentPage + 1
-	} else if projected <= -thresh && p.currentPage-1 >= 0 {
-		target = p.currentPage - 1
-	}
-
-	targetX := float32(target) * pageW
-	p.pagerSnap = pagerSnapState{
-		active:    true,
-		startAt:   animNow,
-		fromX:     p.pagerScroll.X,
-		targetX:   targetX,
-		targetIdx: target,
-	}
-	// Nudging TrackScroll.X stops any active MyGo fling immediately.
-	p.pagerScroll.X = p.pagerScroll.X + 0.01
-	p.pagerLastX = p.pagerScroll.X
-
-	if target != p.currentPage {
-		p.currentPage = target
-		p.setStatsShown(p.statsEnabled && target == len(p.pages))
-		p.emit(view.Event{Kind: view.EventPageChanged, Page: target})
-	}
-}
-
-func (p *Panel) buildPageSlot(c *ui.Context, pageIdx int, pageW, pagerH float32) {
-	slot := &p.pages[pageIdx]
-	scroller := ui.Scroll(c.Key(fmt.Sprintf("page-%d", pageIdx))).
-		TrackScroll(&slot.scroll).Size(pageW, pagerH)
-
-	if !slot.built {
-		return
-	}
+func (p *Panel) buildPageSlot(pageIdx int, pageW, pagerH float32) {
+	slot := p.pages[pageIdx]
+	scroller := ui.ScrollView().Key(fmt.Sprintf("page-%d", pageIdx)).
+		TrackScroll(slot.scroll).Style(s.Width(pageW), s.Height(pagerH), s.NoShrink(true), s.SnapAlign(s.Start))
 
 	rowW := max(float32(20), pageW-2*marginLogical)
 	unit := (rowW - 11*gapLogical) / 12.0
 
 	scroller.Children(func() {
-		content := ui.Column(c).Width(pageW).Padding(marginLogical).Gap(6)
-		if p.status != "" {
-			content.Opacity(140.0 / 255.0)
-		}
+		content := ui.Column().Style(
+			s.Width(pageW),
+			s.Padding(marginLogical),
+			s.Gap(6),
+			s.Opacity(func() float32 {
+				_ = p.statusVer.Get()
+				if p.status != "" {
+					return 140.0 / 255.0
+				}
+				return 1
+			}),
+		)
+
 		content.Children(func() {
-			if p.message != "" {
-				styleCard(ui.Box(c).Width(rowW).Padding(14)).Children(func() {
-					labelText(c, p.message, 13.5, 400, colMuted).Width(max(float32(20), rowW-28))
-				})
-			} else if len(slot.page.Sections) == 0 {
-				labelText(c, "Nothing on this page can be shown here.", 13.5, 400, colMuted).Width(rowW)
-			}
+			ui.Dynamic(func() {
+				_ = p.statusVer.Get()
+				_ = slot.ver.Get()
+				if !slot.built {
+					return
+				}
+				if p.message != "" {
+					styleCard(ui.Box().Style(s.Width(rowW), s.Padding(14))).Children(func() {
+						labelText(p.message, 13.5, 400, colMuted).Style(s.Width(max(float32(20), rowW-28)))
+					})
+				} else if len(slot.page.Sections) == 0 {
+					labelText("Nothing on this page can be shown here.", 13.5, 400, colMuted).Style(s.Width(rowW))
+				}
+			})
 
-			for si, sec := range slot.page.Sections {
-				ui.Column(c.Key(fmt.Sprintf("sec-%d", si))).Width(rowW).Gap(gapLogical).Children(func() {
-					if sec.Title != "" {
-						hdrH := float32(26)
-						padTop := float32(4)
-						if sec.LargeTitle {
-							hdrH = 34
-							padTop = 6
-						}
-						ui.Row(c).Size(rowW, hdrH).Padding(padTop, 4, 0, 4).
-							Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			ui.Dynamic(func() {
+				_ = slot.ver.Get()
+				if !slot.built {
+					return
+				}
+				ci := 0
+				for si, sec := range slot.page.Sections {
+					secIdx := si
+					ui.Column().Key(fmt.Sprintf("sec-%d", si)).Style(s.Width(rowW), s.Gap(gapLogical)).Children(func() {
+						if sec.Title != "" {
+							hdrH := float32(26)
+							padTop := float32(4)
 							if sec.LargeTitle {
-								labelText(c, sec.Title, 20, 700, colText).SingleLine()
-								if sec.Subtitle != "" {
-									labelText(c, sec.Subtitle, 16, 600, colText).SingleLine()
-								}
-							} else {
-								labelText(c, strings.ToUpper(sec.Title), 12.5, 600, colMuted).
-									LetterSpacing(0.8).SingleLine()
-								if sec.Subtitle != "" {
-									labelText(c, sec.Subtitle, 12.5, 400, colMuted).SingleLine()
-								}
+								hdrH = 34
+								padTop = 6
 							}
-						})
-					}
+							ui.Row().Style(s.Width(rowW), s.Height(hdrH), s.Padding(padTop, 4, 0, 4), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+								if sec.LargeTitle {
+									labelText(sec.Title, 20, 700, colText).Style(s.SingleLine(true))
+									if sec.Subtitle != "" {
+										labelText(sec.Subtitle, 16, 600, colText).Style(s.SingleLine(true))
+									}
+								} else {
+									labelText(strings.ToUpper(sec.Title), 12.5, 600, colMuted).
+										Style(s.LetterSpacing(0.8), s.SingleLine(true))
+									if sec.Subtitle != "" {
+										labelText(sec.Subtitle, 12.5, 400, colMuted).Style(s.SingleLine(true))
+									}
+								}
+							})
+						}
 
-					for ri, row := range sec.Rows {
-						ui.Row(c.Key(fmt.Sprintf("row-%d", ri))).Width(rowW).
-							AlignItems(ui.Start).Gap(gapLogical).Children(func() {
-							for _, cell := range row.Cells {
-								cw := max(float32(0), cell.Span*unit+(cell.Span-1)*gapLogical)
-								p.buildCard(c, pageIdx, si, cw, cell)
-							}
-						})
-					}
-				})
-			}
+						for ri, row := range sec.Rows {
+							ui.Row().Key(fmt.Sprintf("row-%d", ri)).Style(s.Width(rowW), s.Align(s.Start), s.Gap(gapLogical)).Children(func() {
+								for _, cell := range row.Cells {
+									cw := max(float32(0), cell.Span*unit+(cell.Span-1)*gapLogical)
+									cs := slot.cards[ci]
+									ci++
+									ui.Dynamic(func() {
+										_ = cs.ver.Get()
+										p.buildCard(pageIdx, secIdx, cw, cs.data)
+									})
+								}
+							})
+						}
+					})
+				}
+			})
 		})
 	})
 }
 
-func (p *Panel) buildCard(c *ui.Context, page, section int, width float32, cell view.CardView) {
+func (p *Panel) buildCard(page, section int, width float32, cell view.CardView) {
 	switch cell.Kind {
 	case view.CardTile:
-		p.buildTileCard(c, page, section, width, cell.Tile)
+		p.buildTileCard(page, section, width, cell.Tile)
 	case view.CardGroup:
-		p.buildGroupCard(c, page, section, cell.Card, width, cell.Group)
+		p.buildGroupCard(page, section, cell.Card, width, cell.Group)
 	case view.CardWeather:
-		p.buildWeatherCard(c, page, section, cell.Card, width, cell.Weather)
+		p.buildWeatherCard(page, section, cell.Card, width, cell.Weather)
 	case view.CardDistribution:
-		p.buildDistCard(c, page, section, cell.Card, width, cell.Distribution)
+		p.buildDistCard(page, section, cell.Card, width, cell.Distribution)
 	case view.CardClock:
-		p.buildClockCard(c, page, section, cell.Card, width, cell.Clock)
+		p.buildClockCard(page, section, cell.Card, width, cell.Clock)
 	case view.CardMedia:
-		p.buildMediaCard(c, page, section, cell.Card, width, cell.Media)
+		p.buildMediaCard(page, section, cell.Card, width, cell.Media)
 	case view.CardCalendar:
-		p.buildCalendarCard(c, page, section, cell.Card, width, cell.Calendar)
+		p.buildCalendarCard(page, section, cell.Card, width, cell.Calendar)
 	case view.CardTodo:
-		p.buildTodoCard(c, page, section, cell.Card, width, cell.Todo)
+		p.buildTodoCard(page, section, cell.Card, width, cell.Todo)
 	}
 }
