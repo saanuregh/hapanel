@@ -19,6 +19,15 @@ let
       "hapanel-egl"
     else
       "hapanel-${mode}";
+  runpath = lib.makeLibraryPath (
+    lib.optional isEGL addDriverRunpath.driverLink
+    ++ [ alsa-lib ]
+    ++ lib.optionals isEGL [
+      libGL
+      libgbm
+      libinput
+    ]
+  );
 in
 buildGoModule {
   inherit pname;
@@ -45,15 +54,21 @@ buildGoModule {
   ]
   ++ lib.optionals isStatic [ "mygo_drm" ];
 
-  nativeBuildInputs = lib.optionals isEGL [ addDriverRunpath ];
-
   ldflags = [
     "-s"
     "-w"
     # Nixpkgs' Go defaults GO_EXTLINK_ENABLED=1, which forces external linking for
     # cross-builds (breaking purego without runtime/cgo and pulling libc into static builds).
     "-linkmode=internal"
+  ]
+  # The linker writes these, not patchelf: on aarch64 patchelf moves the first segment down to
+  # address 0, which the kernel does not map for an unprivileged process, so it dies in exec.
+  ++ lib.optionals (!isStatic) [
+    "-I ${stdenv.cc.bintools.dynamicLinker}"
+    "-r ${runpath}"
   ];
+  # Its RPATH shrinking would drop the libraries that are only opened at run time.
+  dontPatchELF = !isStatic;
 
   subPackages = [
     "cmd/hapanel"
@@ -65,25 +80,6 @@ buildGoModule {
     runHook preCheck
     go test ./...
     runHook postCheck
-  '';
-
-  postFixup = lib.optionalString (!isStatic) ''
-    for bin in "$out"/bin/*; do
-      if patchelf --print-interpreter "$bin" >/dev/null 2>&1; then
-        patchelf --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" "$bin"
-      fi
-    done
-    patchelf --set-rpath ${
-      lib.makeLibraryPath (
-        [ alsa-lib ]
-        ++ lib.optionals isEGL [
-          libGL
-          libgbm
-          libinput
-        ]
-      )
-    } "$out/bin/hapanel"
-    ${lib.optionalString isEGL ''addDriverRunpath "$out/bin/hapanel"''}
   '';
 
   meta = {
