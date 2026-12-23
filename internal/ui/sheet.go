@@ -95,11 +95,16 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 		maxPanelH := max(float32(160), winH-70)
 
 		ui.Overlay(func() {
-			scrim := ui.Box().Key("sheet-scrim").
+			scrim := ui.Column().Key("sheet-scrim").
 				Style(
 					style.Position(style.Absolute),
 					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 					style.Justify(style.End), style.Align(style.Stretch),
+					style.Background(func() style.Color {
+						_ = p.sheetAnimVer.Get()
+						alpha, _ := p.sheetTransition()
+						return colScrim.Alpha(alpha)
+					}),
 				).Modal()
 
 			scrim.OverlayShortcut(0, ui.KeyEscape, func() {
@@ -116,25 +121,17 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 			})
 
 			scrim.Children(func() {
-				ui.Box().Style(
-					style.Position(style.Absolute),
-					style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-					style.Background(colScrim),
-					ui.LiveOpacity(func() float32 {
-						_ = p.sheetAnimVer.Get()
-						alpha, _ := p.sheetTransition()
-						return alpha
-					}),
-				).PassThrough(true)
-
+				// Use style.Top (integer layout offset) rather than LivePose so the
+				// sheet's children stay untransformed and opaque occlusion culling
+				// stays active during the 180ms open slide (~3.5x faster on CPU DRM).
 				drawer := ui.Column().Key("sheet-panel").
 					Style(
 						style.Width(winW),
 						style.MaxHeight(maxPanelH),
-						ui.LivePose(func() style.Transform {
+						style.Top(func() float32 {
 							_ = p.sheetAnimVer.Get()
 							_, offset := p.sheetTransition()
-							return style.Transform{Y: offset}
+							return offset
 						}),
 						style.Background(colSheet),
 						style.BorderWidth(1),
