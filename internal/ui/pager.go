@@ -14,8 +14,9 @@ import (
 const pagerMinDragFraction = 0.12 // ignore tiny accidental brushes (<12% page width)
 
 type cardSlot struct {
-	data view.CardView
-	ver  ui.Signal[uint64]
+	data        view.CardView
+	ver         ui.Signal[uint64]
+	mediaPosVer ui.Signal[uint64]
 }
 
 type pageSlot struct {
@@ -237,7 +238,7 @@ func (p *Panel) buildPageSlot(pageIdx int, pageW, pagerH float32) {
 									ci++
 									ui.Dynamic(func() {
 										_ = cs.ver.Get()
-										p.buildCard(pageIdx, secIdx, cw, cs.data)
+										p.buildCard(pageIdx, secIdx, cw, cs)
 									})
 								}
 							})
@@ -249,7 +250,8 @@ func (p *Panel) buildPageSlot(pageIdx int, pageW, pagerH float32) {
 	})
 }
 
-func (p *Panel) buildCard(page, section int, width float32, cell view.CardView) {
+func (p *Panel) buildCard(page, section int, width float32, cs *cardSlot) {
+	cell := cs.data
 	switch cell.Kind {
 	case view.CardTile:
 		p.buildTileCard(page, section, width, cell.Tile)
@@ -262,7 +264,7 @@ func (p *Panel) buildCard(page, section int, width float32, cell view.CardView) 
 	case view.CardClock:
 		p.buildClockCard(page, section, cell.Card, width, cell.Clock)
 	case view.CardMedia:
-		p.buildMediaCard(page, section, cell.Card, width, cell.Media)
+		p.buildMediaCard(page, section, cell.Card, width, cs)
 	case view.CardCalendar:
 		p.buildCalendarCard(page, section, cell.Card, width, cell.Calendar)
 	case view.CardTodo:

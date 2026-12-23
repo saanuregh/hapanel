@@ -38,58 +38,63 @@ func (p *Panel) buildStatsPage(pageW float32) {
 	const pad float32 = 14
 	const bsz float32 = 30
 
-	ui.Dynamic(func() {
-		_ = p.statsVer.Get()
+	ui.Column().Style(s.Width(pageW), s.Padding(4, marginLogical, marginLogical, marginLogical), s.Gap(gapLogical)).Children(func() {
+		ui.Row().Style(s.Width(gridW), s.Height(34), s.Align(s.Center)).Children(func() {
+			labelText("Panel stats", 20, 700, colText)
+		})
 
-		ui.Column().Style(s.Width(pageW), s.Padding(4, marginLogical, marginLogical, marginLogical), s.Gap(gapLogical)).Children(func() {
-			ui.Row().Style(s.Width(gridW), s.Height(34), s.Align(s.Center)).Children(func() {
-				labelText("Panel stats", 20, 700, colText)
-			})
-
-			if len(p.statsTiles) > 0 {
-				rows := (len(p.statsTiles) + 1) / 2
-				ui.Column().Style(s.Width(gridW), s.Gap(gapLogical)).Children(func() {
-					for r := range rows {
-						ui.Row().Style(s.Width(gridW), s.Gap(gapLogical)).Children(func() {
-							for col := range 2 {
-								idx := r*2 + col
-								if idx >= len(p.statsTiles) {
-									break
-								}
-								t := p.statsTiles[idx]
-								lit := t.Tone != sys.StatTonePlain
-								accent := statToneColor(t.Tone)
-
-								card := styleCard(ui.Box().Key(fmt.Sprintf("st-%d", idx)).Style(s.Width(colW), s.Height(tileH)))
-								card.Children(func() {
-									bg := whiteAlpha(opaWell)
-									icoCol := colMuted
-									if lit {
-										bg = rgbAlpha(accent, 56)
-										icoCol = rgbColor(accent)
-									}
-									ui.Box().Style(
-										s.Position(s.Absolute), s.Left(colW-bsz-12), s.Top(12),
-										s.Width(bsz), s.Height(bsz), s.Radius(bsz/2),
-										s.Background(bg), s.Align(s.Center), s.Justify(s.Center),
-									).Children(func() {
-										iconText(t.Glyph, 17, icoCol)
-									})
-
-									lw := max(float32(10), colW-pad-50)
-									labelText(t.Label, 13.5, 500, colMuted).
-										Style(s.Position(s.Absolute), s.Left(pad), s.Top(18), s.Width(lw), s.SingleLine(true))
-
-									vw := max(float32(10), colW-2*pad)
-									labelText(t.Value, 18, 600, colText).
-										Style(s.Position(s.Absolute), s.Left(pad), s.Bottom(pad), s.Width(vw), s.SingleLine(true))
-								})
-							}
-						})
-					}
-				})
+		ui.Dynamic(func() {
+			_ = p.statsVer.Get()
+			if len(p.statsTiles) == 0 {
+				return
 			}
+			rows := (len(p.statsTiles) + 1) / 2
+			ui.Column().Style(s.Width(gridW), s.Gap(gapLogical)).Children(func() {
+				for r := range rows {
+					ui.Row().Style(s.Width(gridW), s.Gap(gapLogical)).Children(func() {
+						for col := range 2 {
+							idx := r*2 + col
+							if idx >= len(p.statsTiles) {
+								break
+							}
+							t := p.statsTiles[idx]
+							lit := t.Tone != sys.StatTonePlain
+							accent := statToneColor(t.Tone)
 
+							card := styleCard(ui.Box().Key(fmt.Sprintf("st-%d", idx)).Style(s.Width(colW), s.Height(tileH)))
+							card.Children(func() {
+								bg := whiteAlpha(opaWell)
+								icoCol := colMuted
+								if lit {
+									bg = rgbAlpha(accent, 56)
+									icoCol = rgbColor(accent)
+								}
+								ui.Box().Style(
+									s.Position(s.Absolute), s.Left(colW-bsz-12), s.Top(12),
+									s.Width(bsz), s.Height(bsz), s.Radius(bsz/2),
+									s.Background(bg), s.Align(s.Center), s.Justify(s.Center),
+								).Children(func() {
+									iconText(t.Glyph, 17, icoCol)
+								})
+
+								lw := max(float32(10), colW-pad-50)
+								labelText(t.Label, 13.5, 500, colMuted).
+									Style(s.Position(s.Absolute), s.Left(pad), s.Top(18), s.Width(lw), s.SingleLine(true))
+
+								vw := max(float32(10), colW-2*pad)
+								labelText(t.Value, 18, 600, colText).
+									Style(s.Position(s.Absolute), s.Left(pad), s.Bottom(pad), s.Width(vw), s.SingleLine(true))
+							})
+						}
+					})
+				}
+			})
+		})
+
+		// Keep the sound slider outside statsVer so 5s host stats refreshes never
+		// tear down or interrupt an active volume drag.
+		ui.Dynamic(func() {
+			_ = p.audioVer.Get()
 			if p.audioEnabled {
 				p.buildSoundSection(gridW)
 			}

@@ -288,7 +288,7 @@ func handleTapHold(e ui.Element, canTap, canHold bool, onTap, onHold func()) {
 	}
 	c := ui.Current()
 	var (
-		heldFired   bool
+		mouseHeld   bool
 		cancelTimer func()
 	)
 	stopTimer := func() {
@@ -299,40 +299,44 @@ func handleTapHold(e ui.Element, canTap, canHold bool, onTap, onHold func()) {
 	}
 	ui.OnCleanup(stopTimer)
 
-	fireHold := func() {
-		stopTimer()
-		if canHold && !heldFired && onHold != nil {
-			heldFired = true
-			onHold()
-		}
-	}
-
 	if canHold && onHold != nil {
-		e.OnLongPress(fireHold)
-		e.OnMenuPress(func(ui.Point) {
+		// On touchscreens, MyGo's native OnLongPress enforces touch slop,
+		// cancels the press highlight, and suppresses OnClick on finger lift.
+		e.OnLongPress(func() {
 			stopTimer()
+			mouseHeld = false
 			onHold()
 		})
+		e.OnMenuPress(func(ui.Point) {
+			stopTimer()
+			mouseHeld = false
+			onHold()
+		})
+		// Desktop mouse / headless pointer hold fallback (cancelled on touch when
+		// OnLongPress calls cancelPress -> OnPress(false) at 500ms).
 		e.OnPress(func(down bool) {
 			if down {
-				heldFired = false
+				mouseHeld = false
 				stopTimer()
 				cancelTimer = c.After(500*time.Millisecond, func() {
 					cancelTimer = nil
-					fireHold()
+					mouseHeld = true
+					onHold()
 				})
 			} else {
 				stopTimer()
 			}
 		})
 	}
-	e.OnClick(func() {
-		stopTimer()
-		if !heldFired && canTap && onTap != nil {
-			onTap()
-		}
-		heldFired = false
-	})
+	if canTap && onTap != nil {
+		e.OnClick(func() {
+			stopTimer()
+			if !mouseHeld {
+				onTap()
+			}
+			mouseHeld = false
+		})
+	}
 }
 
 // drawSpinner paints a rotating 105° arc spinner inside r and requests frames while active.

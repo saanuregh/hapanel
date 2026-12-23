@@ -14,6 +14,9 @@ func (p *Panel) buildTopStrip(sizeReader ui.Reader[ui.Size]) {
 		winW, _ := p.resolveSize(sizeReader)
 
 		ui.Text(func() string {
+			if !p.layoutLoaded {
+				return ""
+			}
 			curPage := p.pageIdxSig.Get()
 			if curPage >= 0 && curPage < len(p.pages) {
 				return p.pages[curPage].page.Title

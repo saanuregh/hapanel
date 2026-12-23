@@ -10,20 +10,11 @@ import (
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
-func (p *Panel) buildSheetControls(width float32, s view.SheetView) {
-	wantSlider := s.Kind == look.SheetLight || s.Kind == look.SheetFan
-	wantSwatches := len(s.Swatches) > 0
-	wantPresets := len(s.Presets) > 0
-	if !wantSlider && !wantSwatches && !wantPresets && !s.CanToggle {
-		return
-	}
-	if wantSlider {
-		p.buildSheetSlider(width, s)
-	}
-	if wantSwatches {
+func (p *Panel) buildSheetButtons(width float32, s view.SheetView) {
+	if len(s.Swatches) > 0 {
 		p.buildSheetSwatches(width, s)
 	}
-	if wantPresets {
+	if len(s.Presets) > 0 {
 		p.buildSheetPresets(width, s)
 	}
 	if s.CanToggle {
@@ -31,39 +22,48 @@ func (p *Panel) buildSheetControls(width float32, s view.SheetView) {
 	}
 }
 
-func (p *Panel) buildSheetSlider(width float32, s view.SheetView) {
+func (p *Panel) buildSheetSlider(width float32) {
 	const h float32 = 64
-	restVal := float32(0)
-	if s.On {
-		restVal = clamp01(s.Level)
-	}
 	currentLevel := func() float32 {
 		if p.sheet.sliderPressing {
 			return p.sheet.sliderDragged
 		}
-		return restVal
+		if p.sheet.data.On {
+			return clamp01(p.sheet.data.Level)
+		}
+		return 0
 	}
 
-	steps := s.LevelSteps
 	calcLevel := func(x float32) float32 {
 		if width <= 1 {
 			return 0
 		}
 		raw := clamp01(x / width)
+		steps := p.sheet.data.LevelSteps
 		if steps > 0 {
 			return float32(math.Round(float64(raw)*float64(steps))) / float32(steps)
 		}
 		return raw
 	}
 
-	attrs := []style.Attr{
+	box := ui.Box().Key("sheet-slider").Style(
 		style.Width(width), style.Height(h), style.Radius(22),
 		style.Background(whiteAlpha(opaWell)), style.Overflow(style.Clip),
-	}
-	if s.LevelAction == view.ActionError {
-		attrs = append(attrs, style.BorderWidth(1.5), style.BorderColor(rgbAlpha(rgbBad, opaErrBdr)))
-	}
-	box := ui.Box().Key("sheet-slider").Style(attrs...).DragAxis(style.Horizontal)
+		style.BorderWidth(func() float32 {
+			_ = p.sheetVer.Get()
+			if p.sheet.data.LevelAction == view.ActionError {
+				return 1.5
+			}
+			return 0
+		}),
+		style.BorderColor(func() style.Color {
+			_ = p.sheetVer.Get()
+			if p.sheet.data.LevelAction == view.ActionError {
+				return rgbAlpha(rgbBad, opaErrBdr)
+			}
+			return style.Color{}
+		}),
+	).DragAxis(style.Horizontal)
 
 	box.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
@@ -100,50 +100,58 @@ func (p *Panel) buildSheetSlider(width float32, s view.SheetView) {
 	})
 
 	ui.Effect(func() {
+		_ = p.sheetVer.Get()
 		_ = p.sheetSliderVer.Get()
 		box.Repaint()
 	})
 
-	accent := s.Accent
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		s := p.sheet.data
 		shown := currentLevel()
 		if shown > 0.001 {
 			fillW := r.W * shown
 			rad := min(float32(22), fillW*0.5)
 			pt.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, ui.LinearGradient{
-				From:  rgbAlpha(accent, 115),
-				To:    rgbAlpha(accent, 242),
+				From:  rgbAlpha(s.Accent, 115),
+				To:    rgbAlpha(s.Accent, 242),
 				Angle: 90,
 			}, rad)
 		}
-		if steps > 0 && steps <= 10 {
+		if s.LevelSteps > 0 && s.LevelSteps <= 10 {
 			const tw, th float32 = 2, 16
-			for i := 1; i < steps; i++ {
-				tx := r.X + (r.W*float32(i))/float32(steps) - tw/2
+			for i := 1; i < s.LevelSteps; i++ {
+				tx := r.X + (r.W*float32(i))/float32(s.LevelSteps) - tw/2
 				ty := r.Y + (r.H-th)/2
 				pt.Fill(ui.Rect{X: tx, Y: ty, W: tw, H: th}, whiteAlpha(opaHandle), tw/2)
 			}
 		}
 	})
 
-	glyph := mdiFan
-	if s.Kind == look.SheetLight {
-		glyph = mdiBrightness
-	}
-
 	box.Children(func() {
 		ui.Row().Style(style.Width(width), style.Height(h), style.Padding(0, 20), style.Align(style.Center), style.Gap(10)).PassThrough(true).Children(func() {
-			icoBox := ui.Box().Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true)
-			switch s.LevelAction {
-			case view.ActionBusy:
-				p.drawBusySpinner(icoBox, 22, 2.5, colBright)
-			case view.ActionError:
-				icoBox.Children(func() { iconText(mdiError, 22, colBad) })
-			default:
-				icoBox.Children(func() { iconText(glyph, 22, colBright) })
-			}
-			labelText(s.LevelLabel, 16, 600, colBright).Style(style.Grow(1), style.SingleLine(true))
+			ui.Dynamic(func() {
+				_ = p.sheetVer.Get()
+				s := p.sheet.data
+				glyph := mdiFan
+				if s.Kind == look.SheetLight {
+					glyph = mdiBrightness
+				}
+				icoBox := ui.Box().Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true)
+				switch s.LevelAction {
+				case view.ActionBusy:
+					p.drawBusySpinner(icoBox, 22, 2.5, colBright)
+				case view.ActionError:
+					icoBox.Children(func() { iconText(mdiError, 22, colBad) })
+				default:
+					icoBox.Children(func() { iconText(glyph, 22, colBright) })
+				}
+			})
 			ui.Text(func() string {
+				_ = p.sheetVer.Get()
+				return p.sheet.data.LevelLabel
+			}).Style(style.Font(fontFamilyText), style.FontSize(16), style.FontWeight(600), style.TextColor(colBright), style.Grow(1), style.SingleLine(true))
+			ui.Text(func() string {
+				_ = p.sheetVer.Get()
 				_ = p.sheetSliderVer.Get()
 				return fmt.Sprintf("%d%%", int(math.Round(float64(currentLevel())*100)))
 			}).Style(style.Font(fontFamilyText), style.FontSize(16), style.FontWeight(600), style.TextColor(colBright), style.NoWrap(true))

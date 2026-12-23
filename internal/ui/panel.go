@@ -55,7 +55,9 @@ type Panel struct {
 	clockVer       ui.Signal[uint64]
 	layoutVer      ui.Signal[uint64]
 	statsVer       ui.Signal[uint64]
+	audioVer       ui.Signal[uint64]
 	pageIdxSig     ui.Signal[int]
+	sheetOpenVer   ui.Signal[uint64]
 	sheetVer       ui.Signal[uint64]
 	sheetAnimVer   ui.Signal[uint64]
 	sheetSliderVer ui.Signal[uint64]
@@ -66,6 +68,7 @@ type Panel struct {
 	spinnerVer     ui.Signal[uint64]
 
 	// Render state pushed via view.Renderer.
+	layoutLoaded    bool
 	status          string
 	message         string
 	backdrop        view.BackdropView
@@ -171,9 +174,22 @@ func (p *Panel) scheduleCtrlTick() {
 		p.cancelCtrlTimer()
 		p.cancelCtrlTimer = nil
 	}
-	d := p.ctrl.NextTimeout(p.uiCtx.Now())
-	if d <= 0 {
+	// Scheduler.NextTimeout returns -1 when no timers are armed and 0 when a
+	// deadline is already due; drain due ticks instead of dropping the timer.
+	var d time.Duration
+	for range 4 {
+		now := p.uiCtx.Now()
+		d = p.ctrl.NextTimeout(now)
+		if d != 0 {
+			break
+		}
+		p.ctrl.Tick(now)
+	}
+	if d < 0 {
 		return
+	}
+	if d == 0 {
+		d = time.Millisecond
 	}
 	p.cancelCtrlTimer = p.uiCtx.After(d, func() {
 		p.cancelCtrlTimer = nil
@@ -206,6 +222,9 @@ func (p *Panel) PollEvents() []view.Event {
 }
 
 func (p *Panel) totalPages() int {
+	if !p.layoutLoaded {
+		return 0
+	}
 	n := len(p.pages)
 	if p.statsEnabled {
 		n++
@@ -254,6 +273,9 @@ func (p *Panel) SetStatsEnabled(enabled bool) {
 		return
 	}
 	p.statsEnabled = enabled
+	if !p.layoutLoaded {
+		return
+	}
 	p.KeepPage(p.totalPages())
 	bump(&p.layoutVer)
 }
@@ -264,6 +286,7 @@ func (p *Panel) SetStats(tiles []view.StatTileView) {
 }
 
 func (p *Panel) SetLayout(pages []view.PageView) {
+	p.layoutLoaded = true
 	p.pages = make([]*pageSlot, len(pages))
 	for i, pg := range pages {
 		slot := &pageSlot{
@@ -281,6 +304,18 @@ func (p *Panel) SetLayout(pages []view.PageView) {
 	bump(&p.statusVer)
 }
 
+func mediaOnlyPositionChanged(oldCard, newCard view.CardView) bool {
+	if oldCard.Kind != view.CardMedia || newCard.Kind != view.CardMedia {
+		return false
+	}
+	a, b := oldCard.Media, newCard.Media
+	if !a.Active || !b.Active || (a.Position < 0) != (b.Position < 0) {
+		return false
+	}
+	a.Position = b.Position
+	return reflect.DeepEqual(a, b)
+}
+
 func (p *Panel) UpdatePage(page int, pv view.PageView) {
 	if page < 0 || page >= len(p.pages) {
 		return
@@ -295,7 +330,10 @@ func (p *Panel) UpdatePage(page int, pv view.PageView) {
 				for _, cell := range row.Cells {
 					if ci < len(slot.cards) {
 						cs := slot.cards[ci]
-						if !reflect.DeepEqual(cs.data, cell) {
+						if mediaOnlyPositionChanged(cs.data, cell) {
+							cs.data.Media.Position = cell.Media.Position
+							bump(&cs.mediaPosVer)
+						} else if !reflect.DeepEqual(cs.data, cell) {
 							cs.data = cell
 							bump(&cs.ver)
 						}
@@ -305,7 +343,7 @@ func (p *Panel) UpdatePage(page int, pv view.PageView) {
 			}
 		}
 		if titleChanged && page == p.currentPage {
-			bump(&p.layoutVer)
+			p.pageIdxSig.Notify()
 		}
 		return
 	}
@@ -373,7 +411,10 @@ func (p *Panel) KeepPage(count int) {
 }
 
 func (p *Panel) SetSheet(open bool, s view.SheetView) {
-	p.updateSheetState(open, s)
+	structureChanged := p.updateSheetState(open, s)
+	if structureChanged {
+		bump(&p.sheetOpenVer)
+	}
 	bump(&p.sheetVer)
 	bump(&p.sheetAnimVer)
 }
@@ -398,6 +439,7 @@ func (p *Panel) SetBrightness(bright bool) {
 }
 
 func (p *Panel) SetAudioVolume(enabled bool, volume uint8, nightMuted bool) {
+	metaChanged := p.audioEnabled != enabled || p.audioNightMuted != nightMuted
 	p.audioEnabled = enabled
 	p.audioNightMuted = nightMuted
 	vol := clampVolume(int(volume))
@@ -406,8 +448,11 @@ func (p *Panel) SetAudioVolume(enabled bool, volume uint8, nightMuted bool) {
 		p.volSlider.pressInIcon = false
 	}
 	p.audioVolume = vol
+	if metaChanged {
+		bump(&p.audioVer)
+	}
 	if !p.volSlider.dragging {
-		bump(&p.statsVer)
+		bump(&p.volSliderVer)
 	}
 }
 

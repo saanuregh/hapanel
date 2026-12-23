@@ -1,0 +1,333 @@
+package ui
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/saanuregh/hapanel/internal/look"
+	"github.com/saanuregh/hapanel/internal/sys"
+	"github.com/saanuregh/hapanel/internal/view"
+)
+
+func TestStartupBeforeLayoutHidesStats(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	// Matches boot sequence: NewController calls SetStatsEnabled(true) + SetStatus("Connecting…")
+	// before HA delivers a layout. No Stats page or dots should render yet.
+	p.SetStatsEnabled(true)
+	p.SetAudioVolume(true, 40, false)
+	p.SetStatus("Connecting…", "")
+	p.Advance(60)
+
+	if got := p.totalPages(); got != 0 {
+		t.Fatalf("totalPages() before SetLayout = %d, want 0", got)
+	}
+	rgbBefore, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB before layout: %v", err)
+	}
+
+	// Once SetLayout arrives (even empty), stats page becomes available.
+	p.SetLayout(nil)
+	p.Advance(60)
+	if got := p.totalPages(); got != 1 {
+		t.Fatalf("totalPages() after empty SetLayout = %d, want 1", got)
+	}
+	rgbAfter, err := p.CaptureRGB()
+	if err != nil {
+		t.Fatalf("CaptureRGB after layout: %v", err)
+	}
+	if bytes.Equal(rgbBefore, rgbAfter) {
+		t.Fatalf("expected frame after SetLayout to differ from clean Connecting startup frame")
+	}
+}
+
+func TestSheetScrimClickDoesNotLeakToCardBehind(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	// Place a tappable tile near the top of page 0 (y ~ 50..130), directly behind
+	// the dark scrim area when a compact switch sheet is open at the bottom.
+	pg := view.PageView{
+		Title: "Home",
+		Sections: []view.SectionView{
+			{
+				Rows: []view.RowView{
+					{Cells: []view.CardView{
+						{
+							Kind: view.CardTile,
+							Card: 0,
+							Span: 12,
+							Tile: view.TileView{
+								Card:      0,
+								Name:      "Desk Lamp",
+								Value:     "On",
+								Accent:    0xffb547,
+								On:        true,
+								Available: true,
+								Tappable:  true,
+								Level:     -1,
+							},
+						},
+					}},
+				},
+			},
+		},
+	}
+	p.SetLayout([]view.PageView{pg})
+	p.UpdatePage(0, pg)
+	p.SetSheet(true, view.SheetView{
+		Kind:         look.SheetSwitch,
+		Name:         "Desk Lamp",
+		Value:        "On",
+		On:           true,
+		Available:    true,
+		CanToggle:    true,
+		PresetTarget: -1,
+		SwatchTarget: -1,
+	})
+	p.Advance(300)
+	_ = p.PollEvents()
+
+	// Tap the scrim at (200, 90) — directly over the Desk Lamp tile underneath.
+	p.pointer(200, 90, true)
+	p.Advance(20)
+	// Sheet must still be open on press-down (closes on click release, matching LVGL).
+	if !p.sheet.open {
+		t.Fatalf("sheet closed on pointer down instead of click release")
+	}
+	p.pointer(200, 90, false)
+	p.Advance(40)
+
+	evs := p.PollEvents()
+	var gotClose, gotTap bool
+	for _, ev := range evs {
+		switch ev.Kind {
+		case view.EventSheetClosed:
+			gotClose = true
+		case view.EventTap:
+			gotTap = true
+		}
+	}
+	if !gotClose {
+		t.Fatalf("tapping sheet scrim did not emit EventSheetClosed (events: %+v)", evs)
+	}
+	if gotTap {
+		t.Fatalf("tapping sheet scrim leaked EventTap to tile underneath (events: %+v)", evs)
+	}
+}
+
+func TestSheetInPlaceUpdatePreservesActiveSliderDrag(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	base := view.SheetView{
+		Kind:         look.SheetLight,
+		Name:         "Lamp",
+		Value:        "50%",
+		Since:        "Changed 5 min ago",
+		Accent:       0xffbe6b,
+		On:           true,
+		Available:    true,
+		CanToggle:    true,
+		Level:        0.50,
+		LevelLabel:   "Brightness",
+		PresetTarget: -1,
+		SwatchTarget: -1,
+	}
+	p.SetSheet(true, base)
+	p.Advance(300)
+	_ = p.PollEvents()
+
+	r, ok := p.ensureHeadless().Find("Brightness")
+	if !ok {
+		t.Fatalf("could not find Brightness label inside sheet slider")
+	}
+	sliderY := int32(r.Y + r.H/2)
+	p.pointer(100, sliderY, true)
+	p.Advance(20)
+	if !p.sheet.sliderPressing {
+		t.Fatalf("expected sheet slider to be actively pressing at y=%d", sliderY)
+	}
+
+	// Simulate an in-place HA update arriving mid-drag (e.g. "Since" tick or history load).
+	updated := base
+	updated.Since = "Changed 6 min ago"
+	updated.Level = 0.20
+	p.SetSheet(true, updated)
+	p.Advance(20)
+
+	if !p.sheet.sliderPressing {
+		t.Fatalf("in-place SetSheet update killed active slider drag")
+	}
+
+	// Continue drag to ~80% and release.
+	p.pointer(340, sliderY, true)
+	p.Advance(20)
+	p.pointer(340, sliderY, false)
+	p.Advance(40)
+
+	evs := p.PollEvents()
+	var gotLevel bool
+	var lvl float32
+	for _, ev := range evs {
+		if ev.Kind == view.EventSheetLevel {
+			gotLevel = true
+			lvl = ev.Level
+		}
+	}
+	if !gotLevel || lvl < 0.70 || lvl > 0.90 {
+		t.Fatalf("mid-drag sheet update broke EventSheetLevel: got=%v lvl=%.2f (events: %+v)", gotLevel, lvl, evs)
+	}
+}
+
+func TestStatsRefreshPreservesActiveVolumeDrag(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	p.SetLayout([]view.PageView{{Title: "Home"}})
+	p.SetStats([]view.StatTileView{
+		{Label: "CPU", Value: "12%", Tone: sys.StatToneGood},
+		{Label: "RAM", Value: "44%", Tone: sys.StatTonePlain},
+	})
+	p.SetAudioVolume(true, 40, false)
+	p.ShowPage(1) // Stats page
+	p.Advance(100)
+	_ = p.PollEvents()
+
+	const sliderY = int32(256)
+	p.pointer(120, sliderY, true)
+	p.Advance(20)
+	if !p.volSlider.dragging {
+		t.Fatalf("expected volume slider to be dragging at y=%d", sliderY)
+	}
+
+	// Simulate a 5s host stats tick mid-drag.
+	p.SetStats([]view.StatTileView{
+		{Label: "CPU", Value: "19%", Tone: sys.StatToneGood},
+		{Label: "RAM", Value: "45%", Tone: sys.StatTonePlain},
+	})
+	p.Advance(20)
+
+	if !p.volSlider.dragging {
+		t.Fatalf("SetStats mid-drag tore down volume slider")
+	}
+
+	p.pointer(340, sliderY, true)
+	p.Advance(20)
+	p.pointer(340, sliderY, false)
+	p.Advance(40)
+
+	evs := p.PollEvents()
+	var gotSet bool
+	var vol int
+	for _, ev := range evs {
+		if ev.Kind == view.EventVolumeSet {
+			gotSet = true
+			vol = ev.Index
+		}
+	}
+	if !gotSet || vol < 75 || vol > 85 {
+		t.Fatalf("SetStats mid-drag broke EventVolumeSet: got=%v vol=%d (events: %+v)", gotSet, vol, evs)
+	}
+}
+
+func TestMediaProgressUpdatePreservesButtonClick(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	makePage := func(pos float32) view.PageView {
+		return view.PageView{
+			Title: "Media",
+			Sections: []view.SectionView{
+				{
+					Rows: []view.RowView{
+						{Cells: []view.CardView{
+							{
+								Kind: view.CardMedia,
+								Card: 0,
+								Span: 12,
+								Media: view.MediaView{
+									Name:     "Speaker",
+									Title:    "Track",
+									Artist:   "Artist",
+									Active:   true,
+									Playing:  true,
+									Position: pos,
+								},
+							},
+						}},
+					},
+				},
+			},
+		}
+	}
+	p.SetLayout([]view.PageView{makePage(0.20)})
+	p.UpdatePage(0, makePage(0.20))
+	p.Advance(60)
+	_ = p.PollEvents()
+
+	// Media card starts at y = strip(36) + margin(12) = 48, height = 124;
+	// transport row is at left = margin(12)+6 = 18, top = 48 + 124 - 16 - 44 = 112 (center y = 134);
+	// play button is 2nd 48px button: x = 18 + 48 + 24 = 90.
+	p.pointer(90, 134, true)
+	p.Advance(20)
+
+	// 1-second media progress tick arrives while finger is pressed on Play/Pause.
+	p.UpdatePage(0, makePage(0.22))
+	p.Advance(20)
+
+	p.pointer(90, 134, false)
+	p.Advance(40)
+
+	evs := p.PollEvents()
+	var gotPlay bool
+	for _, ev := range evs {
+		if ev.Kind == view.EventCardAction && ev.Name == "media" && ev.Value == "media_play_pause" {
+			gotPlay = true
+		}
+	}
+	if !gotPlay {
+		t.Fatalf("media progress update mid-press swallowed play/pause click (events: %+v)", evs)
+	}
+}
+
+func TestScheduleCtrlTickDrainsZeroTimeout(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	ctrl := view.NewController(p, nil, view.WithClock(func() time.Time { return now }))
+	p.ctrl = ctrl
+	p.Advance(0) // initializes p.uiCtx in headless tester
+
+	// Jump clock past the 1s clock deadline so ctrl.NextTimeout(now) returns 0.
+	p.epoch = now.Add(2 * time.Second)
+	p.virtualMS = 0
+	now = p.epoch
+
+	p.scheduleCtrlTick()
+	if p.cancelCtrlTimer == nil {
+		t.Fatalf("scheduleCtrlTick dropped timer chain when NextTimeout returned 0")
+	}
+}

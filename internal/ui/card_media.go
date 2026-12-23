@@ -51,7 +51,8 @@ func bgraToBitmap(a art.Shaped) *ui.Bitmap {
 	return ui.NewBitmap(img)
 }
 
-func (p *Panel) buildMediaCard(page, section, cardIdx int, width float32, m view.MediaView) {
+func (p *Panel) buildMediaCard(page, section, cardIdx int, width float32, cs *cardSlot) {
+	m := cs.data.Media
 	if !m.Active {
 		return
 	}
@@ -107,18 +108,23 @@ func (p *Panel) buildMediaCard(page, section, cardIdx int, width float32, m view
 			})
 		})
 
-		// Progress bar.
+		// Progress bar updates in place on 1s ticks without tearing down transport buttons.
 		if m.Position >= 0 {
 			const barH float32 = 4
-			fillW := textW * clamp01(m.Position)
 			fillCol := colMuted
 			if m.Playing {
 				fillCol = colText
 			}
-			ui.Box().Style(s.Position(s.Absolute), s.Left(padL), s.Top(cardH-14), s.Width(textW), s.Height(barH), s.Radius(barH/2), s.Background(whiteAlpha(opaTrack))).PassThrough(true).Children(func() {
+			bar := ui.Box().Style(s.Position(s.Absolute), s.Left(padL), s.Top(cardH-14), s.Width(textW), s.Height(barH), s.Radius(barH/2), s.Background(whiteAlpha(opaTrack))).PassThrough(true)
+			bar.Draw(func(pt *ui.Painter, r ui.Rect) {
+				fillW := r.W * clamp01(cs.data.Media.Position)
 				if fillW > 0.5 {
-					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(fillW), s.Height(barH), s.Radius(barH/2), s.Background(fillCol)).PassThrough(true)
+					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillCol, barH/2)
 				}
+			})
+			ui.Effect(func() {
+				_ = cs.mediaPosVer.Get()
+				bar.Repaint()
 			})
 		}
 	})

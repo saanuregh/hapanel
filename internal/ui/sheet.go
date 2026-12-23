@@ -26,20 +26,21 @@ type sheetUIState struct {
 	sliderDragged  float32
 }
 
-func (p *Panel) updateSheetState(open bool, s view.SheetView) {
+func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 	now := p.animNow()
 	if p.sheet.scroll == nil {
 		p.sheet.scroll = ui.NewScrollState()
 	}
+	wasOpen := p.sheet.open
 	if !open {
 		p.sheet.open = false
 		p.sheet.sliderPressing = false
 		p.sheet.entityKey = ""
 		p.sheet.scroll.ScrollTo(0, 0)
-		return
+		return wasOpen
 	}
-	wasOpen := p.sheet.open
 	key := fmt.Sprintf("%d:%s", s.Kind, s.Name)
+	structureChanged := !wasOpen || key != p.sheet.entityKey
 	if !wasOpen {
 		p.sheet.openAt = now
 		p.sheet.scroll.ScrollTo(0, 0)
@@ -51,6 +52,7 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) {
 	p.sheet.open = true
 	p.sheet.entityKey = key
 	p.sheet.data = s
+	return structureChanged
 }
 
 func (p *Panel) sheetAnimating(now time.Time) bool {
@@ -76,12 +78,12 @@ func (p *Panel) sheetTransition() (scrimAlpha, slideOffset float32) {
 
 func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 	ui.Dynamic(func() {
-		_ = p.sheetVer.Get()
+		_ = p.sheetOpenVer.Get()
 		if !p.sheet.open {
 			return
 		}
 		winW, winH := p.resolveSize(sizeReader)
-		s := p.sheet.data
+		kind := p.sheet.data.Kind
 
 		if !p.headless && p.sheetAnimating(p.animNow()) {
 			ui.OnFrame(func(ui.Frame) bool {
@@ -107,6 +109,11 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 					}),
 				).Modal()
 
+			// Touching anywhere inside the modal sheet resets the idle/backlight timer.
+			scrim.OnPressInside(func() {
+				p.emit(view.Event{Kind: view.EventTouched})
+			})
+
 			scrim.OverlayShortcut(0, ui.KeyEscape, func() {
 				p.closeSheetFromUI()
 			})
@@ -121,6 +128,16 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 			})
 
 			scrim.Children(func() {
+				// Click-catcher filling the scrim above the drawer so tapping outside
+				// closes on click release without leaking the tap to cards underneath.
+				backdrop := ui.Box().Key("sheet-backdrop").Style(
+					style.Grow(1),
+					style.Width(style.Fill),
+				)
+				backdrop.OnClick(func() {
+					p.closeSheetFromUI()
+				})
+
 				// Use style.Top (integer layout offset) rather than LivePose so the
 				// sheet's children stay untransformed and opaque occlusion culling
 				// stays active during the 180ms open slide (~3.5x faster on CPU DRM).
@@ -140,10 +157,6 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 						style.Radius(28, 28, 0, 0),
 					)
 
-				drawer.OnPressOutside(func() {
-					p.closeSheetFromUI()
-				})
-
 				drawer.Children(func() {
 					scroller := ui.ScrollView().Key("sheet-scroll").
 						TrackScroll(p.sheet.scroll).
@@ -157,25 +170,38 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 							})
 
 							// Header row: 46px icon + name/since + 36px close button.
-							p.buildSheetHeader(innerW, s)
+							ui.Dynamic(func() {
+								_ = p.sheetVer.Get()
+								p.buildSheetHeader(innerW, p.sheet.data)
+							})
 
 							// Big value & controls (non-weather).
-							if s.Kind != look.SheetWeather {
-								p.buildSheetBigValue(innerW, s)
-								p.buildSheetControls(innerW, s)
+							// Keep the brightness/fan slider persistent across in-place sheet
+							// updates so HA state ticks never interrupt an active drag.
+							if kind != look.SheetWeather {
+								p.buildSheetBigValue(innerW)
+								if kind == look.SheetLight || kind == look.SheetFan {
+									p.buildSheetSlider(innerW)
+								}
+								ui.Dynamic(func() {
+									_ = p.sheetVer.Get()
+									p.buildSheetButtons(innerW, p.sheet.data)
+								})
 							}
 
-							// History or weather body.
-							if s.Kind != look.SheetWeather {
-								p.buildSheetHistory(innerW, s)
-							} else {
-								p.buildSheetWeather(innerW, s)
-							}
-
-							// Detail key-value rows.
-							if len(s.Details) > 0 {
-								p.buildSheetDetails(innerW, s)
-							}
+							// History or weather body + detail key-value rows.
+							ui.Dynamic(func() {
+								_ = p.sheetVer.Get()
+								s := p.sheet.data
+								if s.Kind != look.SheetWeather {
+									p.buildSheetHistory(innerW, s)
+								} else {
+									p.buildSheetWeather(innerW, s)
+								}
+								if len(s.Details) > 0 {
+									p.buildSheetDetails(innerW, s)
+								}
+							})
 						})
 					})
 				})
@@ -187,6 +213,7 @@ func (p *Panel) buildSheetOverlay(sizeReader ui.Reader[ui.Size]) {
 func (p *Panel) closeSheetFromUI() {
 	p.sheet.open = false
 	p.sheet.sliderPressing = false
+	bump(&p.sheetOpenVer)
 	bump(&p.sheetVer)
 	p.emit(view.Event{Kind: view.EventSheetClosed})
 }
@@ -224,9 +251,11 @@ func (p *Panel) buildSheetHeader(innerW float32, s view.SheetView) {
 	})
 }
 
-func (p *Panel) buildSheetBigValue(innerW float32, s view.SheetView) {
+func (p *Panel) buildSheetBigValue(innerW float32) {
 	ui.Dynamic(func() {
+		_ = p.sheetVer.Get()
 		_ = p.sheetSliderVer.Get()
+		s := p.sheet.data
 		valText := s.Value
 		if p.sheet.sliderPressing {
 			valText = fmt.Sprintf("%d%%", int(math.Round(float64(p.sheet.sliderDragged)*100)))
