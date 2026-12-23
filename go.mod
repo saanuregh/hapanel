@@ -18,4 +18,4 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 )
 
-replace github.com/egoist/mygo => /home/sr/.t3/worktrees/mygo/t3-c8ff9bcb-117e97d2347a51eb
+replace github.com/egoist/mygo => github.com/saanuregh/mygo v0.0.0-20261223103736-2898eb36db86

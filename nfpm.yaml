@@ -6,16 +6,10 @@ section: utils
 priority: optional
 maintainer: saanuregh
 homepage: https://github.com/saanuregh/hapanel
-description: Native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL)
+description: Native full-screen Home Assistant wall panel kiosk for Linux (Go + MyGo)
 license: MIT
-depends:
-  - libasound2
-  - libdrm2
-  - libinput10
-  - libfreetype6
-  - libudev1
 contents:
-  - src: ${BIN:-./build/kiosk/hapanel}
+  - src: ${BIN:-./build/hapanel-drm}
     dst: /usr/local/bin/hapanel
     file_info:
       mode: 0755

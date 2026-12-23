@@ -34,7 +34,7 @@ buildGoModule {
     ];
   };
 
-  vendorHash = lib.fakeHash;
+  vendorHash = "sha256-3l3GQGMrkG24CDRCaAN7W7duEc+Y7nGLPLgFB+VtFJY=";
 
   env.CGO_ENABLED = "0";
   tags = lib.optionals isStatic [ "mygo_drm" ];

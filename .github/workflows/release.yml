@@ -30,12 +30,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install build and Linux DRM headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake ninja-build pkg-config \
-            libfreetype6-dev libdrm-dev libinput-dev libudev-dev
       - name: Install nfpm
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
       - name: Build native .deb package
@@ -45,7 +39,7 @@ jobs:
           else
             VERSION="${GITHUB_REF_NAME#v}"
           fi
-          make MODE=kiosk ARCH="${{ matrix.arch }}" VERSION="$VERSION" deb
+          make ARCH="${{ matrix.arch }}" VERSION="$VERSION" deb
       - uses: actions/upload-artifact@v4
         with:
           name: hapanel-deb-${{ matrix.arch }}
