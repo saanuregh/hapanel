@@ -1,38 +1,44 @@
 # Working on hapanel
 
-`hapanel` is a native full-screen Home Assistant wall panel kiosk written in Go and LVGL `v9.6.0`.
+`hapanel` is a native full-screen Home Assistant wall panel kiosk written in pure Go with
+[MyGo](https://github.com/egoist/mygo) (`CGO_ENABLED=0` end-to-end, with direct Linux DRM/KMS +
+`evdev`/`libinput` backend and pure-Go `gotext` text rendering).
 
 ## Architecture & design rules
 
 - Single-column portrait layout (`432x898` logical; scaled by `HAPANEL_SCALE_FACTOR` / `--scale` /
   `scale_factor`).
-- **Only `internal/ui` and `internal/feedback` import `"C"`:** All other 9 packages under
-  `internal/` (`config`, `sys`, `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `view`) are
-  pure Go and test under `CGO_ENABLED=0 go test` + `go test -race`. `internal/feedback` wraps only
-  `<linux/input.h>` force-feedback ioctls and `alsa-lib` PCM playback behind testable Go interfaces.
-- **Unidirectional Cgo boundary:** Zero `//export` C→Go callbacks. C pushes user actions into a
-  64-entry event ring buffer drained by Go *after* `lv_timer_handler()` returns. C never retains
-  Go pointers past function return; persistent C data is freed in `LV_EVENT_DELETE`.
-- **Single OS-locked UI thread (`runtime.LockOSThread()`):** All Go→LVGL calls run on one locked
-  OS thread while `LV_USE_OS=LV_OS_PTHREAD` + `LV_DRAW_SW_DRAW_UNIT_CNT=4` parallelizes software
-  draw tasks across cores during redraws (sleeping at 0% idle CPU). Go goroutines wake the UI
-  thread via an `eventfd` mailbox (`internal/ui/ui.go`). Kiosk DRM uses direct `libinput_udev`
-  (`seat0`) + `LV_INDEV_MODE_EVENT` in one `poll()` loop for 0% idle CPU.
-- **LVGL v9.6.0 renderer guard:** Keep `LV_USE_DRAW_OPENGLES 0` and `LV_USE_DRAW_NANOVG 0` in
-  `internal/ui/lv_conf.h` (both break ThorVG vectors / 3-stop gradients / partial redraw). Both
-  `hapanel` (`FBDEV`) and `hapanel-egl` (`EGL`) render via `LV_USE_DRAW_SW` + `LV_USE_THORVG` +
-  `LV_USE_FREETYPE` (with `memfd_create` embedded fonts) for 100% pixel parity with `headless`.
-- **Dark theme only:** Colours and type scale come from `internal/ui/theme.c` (`UI_COL_*` /
-  `UI_TEXT_*`), never arbitrary literals (except component artwork: weather sky, analog clock).
-- Keep source files under ~600 lines.
+- **Pure Go (`CGO_ENABLED=0`) across the default and `-tags mygo_drm` builds:** All packages under
+  `internal/` (`config`, `sys`, `graph`, `icons`, `art`, `look`, `dashboard`, `ha`, `view`, `ui`)
+  build and test under `CGO_ENABLED=0 go test ./...` and `CGO_ENABLED=0 go test -tags mygo_drm ./...`.
+  `internal/feedback` builds cleanly under `CGO_ENABLED=0` (with stub hardware sinks) and enables
+  Linux `<linux/input.h>` force-feedback haptics and `alsa-lib` PCM playback when built with Cgo.
+- **Single OS-locked UI thread (`runtime.LockOSThread()`):** All UI updates run on one OS-locked
+  thread; background goroutines (`ha.Run`, watchdog, stats) post closures via `Panel.Mailbox()`
+  (`internal/ui/panel.go`) to wake either the live MyGo event loop or the headless `RunLoop`.
+- **Two build profiles:**
+  - Default (`CGO_ENABLED=0`): runs in a desktop window when a display server is present, or
+    directly on Linux DRM/KMS (`libinput`/`evdev`, CPU dumb buffers by default or GBM/EGL GLES 3.0
+    via `MYGO_GPU=1`).
+  - Static kiosk (`CGO_ENABLED=0 -tags mygo_drm`): 100% static binary with zero `.so` / `purego`
+    dependencies (pure-Go DRM dumb buffers + `evdev` + pure-Go `gotext`).
+- **Dark theme only:** Colours, opacities, and type tokens live in `internal/ui/theme.go`
+  (`rgb*`/`col*`/`opa*`), never arbitrary literals (except component artwork: weather sky, analog
+  clock).
+- **Embedded fonts:** Four static subsetted Inter weight instances (`assets/fonts/Inter-*.ttf`,
+  400/500/600/700 with `tnum` preserved) and the full Material Design Icons font
+  (`assets/fonts/MaterialDesignIcons.ttf`, 7,430 `mdi:*` icons).
+- Keep non-test source files under ~600 lines.
 
 ## Build, test, and screenshots
 
 ```sh
-nix develop -c go test -race ./...
-nix develop -c go vet ./...
+CGO_ENABLED=0 go test ./...
+CGO_ENABLED=0 go test -tags mygo_drm ./...
+go test -race ./...
+CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go vet -tags mygo_drm ./...
 nix fmt
-nix flake check -L
 ```
 
 After UI changes, compare deterministic 19-screen renders against `HEAD`:
@@ -41,8 +47,10 @@ After UI changes, compare deterministic 19-screen renders against `HEAD`:
 python3 examples/screens.py diff /tmp/hapanel-diff
 ```
 
-To regenerate `assets/icons.txt` after updating `assets/fonts/MaterialDesignIcons.ttf`:
+To regenerate `assets/icons.txt` (or re-subset static `Inter-*.ttf` weights from
+`InterVariable.ttf`):
 
 ```sh
-python3 scripts/update-fonts.py
+nix develop -c python3 scripts/update-fonts.py
+nix develop -c python3 scripts/update-fonts.py --subset-inter /path/to/InterVariable.ttf
 ```

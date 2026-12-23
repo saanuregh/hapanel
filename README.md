@@ -1,11 +1,11 @@
 # hapanel
 
-A fast, native full-screen Home Assistant wall panel kiosk for Linux, built with **Go** and
-[LVGL](https://lvgl.io) `v9.6.0`.
+A fast, native full-screen Home Assistant wall panel kiosk for Linux, built in pure **Go**
+(`CGO_ENABLED=0`) with [MyGo](https://github.com/egoist/mygo).
 
-`hapanel` renders directly to Linux DRM/KMS + `libinput` with **no browser and no compositor** —
-keeping memory (~27–55 MB RSS) and idle CPU (~0%) low on recycled phones, tablets, and single-board
-computers.
+`hapanel` renders directly to Linux DRM/KMS + `evdev`/`libinput` with **no browser, no compositor,
+and no Cgo** — keeping memory (~42–46 MiB RSS) and idle CPU (~0.03%) low on recycled phones,
+tablets, and single-board computers.
 
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Home view: weather, clocks, lights, sensor graph, and energy distribution" width="205">
@@ -30,8 +30,9 @@ computers.
   - Detail sheets for lights (brightness + color/Kelvin swatches), fans (speed + presets), switches,
     and 24-hour numeric/state history
 - **Zero-config kiosk ergonomics**:
-  - Single self-contained binary (~12 MB stripped) with embedded Inter Variable + full Material Design
-    Icons (7,430 `mdi:*` icons)
+  - Single self-contained static binary (~17.5 MiB stripped with `-tags mygo_drm`, zero `.so`
+    dependencies) with embedded Inter (static 400/500/600/700 subsets) + full Material Design Icons
+    (7,430 `mdi:*` icons)
   - Optional automatic screen brightness dimming at night while idle
   - Optional Linux `evdev` haptic (`FF_RUMBLE`) and synthesized ALSA/PipeWire speaker feedback, with
     live volume control (Stats page slider + hardware Volume Up/Down keys with HUD), saved state
@@ -52,9 +53,9 @@ nix run github:saanuregh/hapanel#desktop -- \
   --url https://homeassistant.local:8123 \
   --token-file ~/.config/hapanel/token
 
-# Or with Make + Go (SDL2):
-make MODE=desktop build
-./build/desktop/hapanel \
+# Or with Make + Go (CGO_ENABLED=0):
+make build
+./build/hapanel \
   --url https://homeassistant.local:8123 \
   --token-file ~/.config/hapanel/token
 ```
@@ -94,9 +95,9 @@ through process lists. Always pass a token file or use systemd `LoadCredential=h
 
 ### Renderer and display scale
 
-- **Software DRM (default, `hapanel`):** KMS dumb buffers with LVGL dirty-rect partial redraws and
-  zero Mesa/GPU driver dependencies.
-- **EGL DRM (`hapanel-egl`):** OpenGL ES + GBM scanout with identical ThorVG/FreeType rendering.
+- **Software DRM (default, `hapanel`):** KMS dumb buffers with dirty-rect partial redraws and zero
+  Mesa/GPU driver dependencies (`-tags mygo_drm` produces a 100% static binary).
+- **EGL DRM (`hapanel-egl` / `MYGO_GPU=1`):** OpenGL ES 3.0 + GBM scanout with identical rendering.
 - **Scale factor:** Set via `--scale 2.5`, `HAPANEL_SCALE_FACTOR=2.5`, or `scale_factor = 2.5` in
   `config.toml`.
 
@@ -130,14 +131,12 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
 
 ## Installing on Debian / Raspberry Pi OS / other Linux
 
-1. Build the kiosk binary (requires `go`, `cmake`, `ninja`, `pkg-config`, `libasound2-dev`,
-   `libfreetype6-dev`, `libdrm-dev`, `libinput-dev`, `libudev-dev`; add
-   `libgbm-dev libegl-dev libgles-dev` for `MODE=kiosk-egl`):
+1. Build the static kiosk binary (requires only `go` — zero C toolchain or system dev headers needed!):
    ```sh
-   make MODE=kiosk build
-   sudo install -m 755 build/kiosk/hapanel /usr/local/bin/hapanel
+   make build-drm
+   sudo install -m 755 build/hapanel-drm /usr/local/bin/hapanel
    ```
-   Or build a native `.deb` package on Debian/Ubuntu/Raspberry Pi OS with `make MODE=kiosk deb`
+   Or build a native `.deb` package on Debian/Ubuntu/Raspberry Pi OS with `make deb`
    (uses `nfpm.yaml` and requires `nfpm`).
 2. Create `/etc/hapanel/token` (`chmod 600`) and copy `contrib/config.toml.example` to
    `/etc/hapanel/config.toml`.
@@ -153,12 +152,14 @@ Add `hapanel` as a flake input and import `hapanel.nixosModules.default`:
 ## Development
 
 ```sh
-# Enter dev shell (Go + pinned LVGL headless + pkg-config + nfpm):
+# Enter dev shell (Go + fontTools + nfpm):
 nix develop
 
-# Run all Go + LVGL tests and vet:
+# Run pure-Go tests and vet (default and static mygo_drm):
+CGO_ENABLED=0 go test ./...
+CGO_ENABLED=0 go test -tags mygo_drm ./...
 go test -race ./...
-go vet ./...
+CGO_ENABLED=0 go vet ./...
 
 # Render deterministic screenshots of all 19 cards, sheets, and weather skies:
 python3 examples/screens.py render /tmp/hapanel-screens

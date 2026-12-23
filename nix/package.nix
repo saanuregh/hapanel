@@ -1,15 +1,13 @@
 {
   lib,
   buildGoModule,
-  pkg-config,
   addDriverRunpath,
-  alsa-lib,
   libGL,
   libgbm,
-  lvgl,
-  mode ? "kiosk", # "headless" | "desktop" | "kiosk" | "kiosk-egl"
+  mode ? "kiosk", # "kiosk" (static -tags mygo_drm) | "kiosk-egl" (dynamic purego GPU+DRM) | "desktop"
 }:
 let
+  isStatic = mode == "kiosk";
   isEGL = mode == "kiosk-egl";
   pname =
     if mode == "kiosk" then
@@ -35,38 +33,30 @@ buildGoModule {
     ];
   };
 
-  vendorHash = "sha256-yNrBPC0ARQft2h6kcJFWtJKSwjea7sUHBLc+g6BKOHk=";
+  vendorHash = lib.fakeHash;
 
-  nativeBuildInputs = [ pkg-config ] ++ lib.optionals isEGL [ addDriverRunpath ];
-  buildInputs = [
-    alsa-lib
-    lvgl
-  ];
+  env.CGO_ENABLED = "0";
+  tags = lib.optionals isStatic [ "mygo_drm" ];
+
+  nativeBuildInputs = lib.optionals isEGL [ addDriverRunpath ];
 
   ldflags = [
     "-s"
     "-w"
   ];
 
-  subPackages =
-    if mode == "headless" then
-      [
-        "cmd/hapanel"
-        "cmd/screenshot"
-      ]
-    else
-      [ "cmd/hapanel" ];
+  subPackages = [
+    "cmd/hapanel"
+    "cmd/screenshot"
+  ];
 
-  # Run the full Go + LVGL headless test suite on the headless check build;
-  # skip Cgo tests on DRM/SDL kiosk builds where no display exists in the sandbox.
-  doCheck = mode == "headless";
-  checkPhase = lib.optionalString (mode == "headless") ''
+  doCheck = true;
+  checkPhase = ''
     runHook preCheck
-    go test -race ./...
+    go test ./...
     runHook postCheck
   '';
 
-  # LVGL's EGL DRM driver loads libEGL.so.1 / libGLESv2.so.2 via dlopen at runtime.
   postFixup = lib.optionalString isEGL ''
     addDriverRunpath $out/bin/hapanel
     patchelf --add-rpath ${
@@ -78,7 +68,7 @@ buildGoModule {
   '';
 
   meta = {
-    description = "Native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL, ${mode})";
+    description = "Native full-screen Home Assistant wall panel kiosk for Linux (Go + MyGo, ${mode})";
     homepage = "https://github.com/saanuregh/hapanel";
     license = lib.licenses.mit;
     mainProgram = "hapanel";

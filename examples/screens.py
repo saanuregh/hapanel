@@ -61,7 +61,12 @@ def run(command, **options):
 
 def build(source: pathlib.Path, out_bin: pathlib.Path) -> str:
     """Builds cmd/screenshot in `source` into `out_bin`; returns the program's path."""
+    needs_lvgl = (source / "internal" / "ui" / "ui.h").exists()
     go_cmd = ["go", "build", "-o", str(out_bin), "./cmd/screenshot"]
+    if not needs_lvgl and shutil.which("go") is not None:
+        env = {**os.environ, "CGO_ENABLED": "0"}
+        run(go_cmd, cwd=source, env=env)
+        return str(out_bin)
     has_env = (
         shutil.which("go") is not None
         and shutil.which("pkg-config") is not None

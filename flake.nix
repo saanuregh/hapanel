@@ -1,5 +1,5 @@
 {
-  description = "hapanel — native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL)";
+  description = "hapanel — native full-screen Home Assistant wall panel kiosk for Linux (Go + MyGo)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -14,25 +14,14 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       overlay = final: _prev: {
-        lvgl-headless = final.callPackage ./nix/lvgl.nix { mode = "headless"; };
-        lvgl-desktop = final.callPackage ./nix/lvgl.nix { mode = "desktop"; };
-        lvgl-kiosk = final.callPackage ./nix/lvgl.nix { mode = "kiosk"; };
-        lvgl-kiosk-egl = final.callPackage ./nix/lvgl.nix { mode = "kiosk-egl"; };
         hapanel = final.callPackage ./nix/package.nix {
-          lvgl = final.lvgl-kiosk;
           mode = "kiosk";
         };
         hapanel-egl = final.callPackage ./nix/package.nix {
-          lvgl = final.lvgl-kiosk-egl;
           mode = "kiosk-egl";
         };
         hapanel-desktop = final.callPackage ./nix/package.nix {
-          lvgl = final.lvgl-desktop;
           mode = "desktop";
-        };
-        hapanel-headless = final.callPackage ./nix/package.nix {
-          lvgl = final.lvgl-headless;
-          mode = "headless";
         };
       };
       pkgsFor =
@@ -61,11 +50,6 @@
           hapanel = pkgs.hapanel;
           hapanel-egl = pkgs.hapanel-egl;
           desktop = pkgs.hapanel-desktop;
-          headless = pkgs.hapanel-headless;
-          lvgl-headless = pkgs.lvgl-headless;
-          lvgl-desktop = pkgs.lvgl-desktop;
-          lvgl-kiosk = pkgs.lvgl-kiosk;
-          lvgl-kiosk-egl = pkgs.lvgl-kiosk-egl;
         }
       );
 
@@ -82,21 +66,14 @@
               pkgs.go
               pkgs.pkg-config
               pkgs.alsa-lib
-              pkgs.cmake
-              pkgs.ninja
               pkgs.nfpm
-              pkgs.clang-tools
               pkgs.nixfmt
-              pkgs.lvgl-headless
               (pkgs.python3.withPackages (p: [ p.fonttools ]))
             ];
           };
           desktop = pkgs.mkShell {
             packages = [
               pkgs.go
-              pkgs.pkg-config
-              pkgs.alsa-lib
-              pkgs.lvgl-desktop
             ];
           };
         }
@@ -311,7 +288,6 @@
           hapanel = pkgs.hapanel;
           hapanel-egl = pkgs.hapanel-egl;
           desktop = pkgs.hapanel-desktop;
-          headless = pkgs.hapanel-headless;
           fmt = pkgs.runCommand "hapanel-fmt" { } ''
             export RUFF_CACHE_DIR="$TMPDIR/ruff-cache"
             cp -r ${self} "$TMPDIR/src"
