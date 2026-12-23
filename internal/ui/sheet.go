@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -29,7 +30,7 @@ type sheetUIState struct {
 	sliderDragged  float32
 }
 
-func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
+func (p *Panel) updateSheetState(open bool, s view.SheetView) (structureChanged, dataChanged bool) {
 	now := p.animNow()
 	if p.sheet.scroll == nil {
 		p.sheet.scroll = ui.NewScrollState()
@@ -43,10 +44,12 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 		p.sheet.slideAnim = nil
 		p.sheet.scrimAnim = nil
 		p.sheet.scroll.ScrollTo(0, 0)
-		return wasOpen
+		return wasOpen, wasOpen
 	}
 	key := fmt.Sprintf("%d:%s", s.Kind, s.Name)
-	structureChanged := !wasOpen || key != p.sheet.entityKey
+	structureChanged = !wasOpen || key != p.sheet.entityKey
+	prevData := p.sheet.data
+	prevPending := p.sheet.sliderPending
 	if !wasOpen {
 		p.sheet.openAt = now
 		p.sheet.slideAnim = nil
@@ -61,18 +64,20 @@ func (p *Panel) updateSheetState(open bool, s view.SheetView) bool {
 	} else if p.sheet.sliderPending {
 		// Clear optimistic release hold once HA reports updated state, acks a
 		// busy level command, or rolls back on error.
-		prev := p.sheet.data
 		if s.LevelAction == view.ActionError ||
-			s.Level != prev.Level ||
-			s.On != prev.On ||
-			(prev.LevelAction == view.ActionBusy && s.LevelAction == view.ActionNone) {
+			s.Level != prevData.Level ||
+			s.On != prevData.On ||
+			(prevData.LevelAction == view.ActionBusy && s.LevelAction == view.ActionNone) {
 			p.sheet.sliderPending = false
 		}
 	}
 	p.sheet.open = true
 	p.sheet.entityKey = key
 	p.sheet.data = s
-	return structureChanged
+	if structureChanged || p.sheet.sliderPending != prevPending {
+		return structureChanged, true
+	}
+	return false, !reflect.DeepEqual(prevData, s)
 }
 
 func (p *Panel) sheetAnimating(now time.Time) bool {

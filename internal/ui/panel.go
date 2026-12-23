@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"math"
-	"reflect"
 	"runtime"
 	"runtime/debug"
 	"time"
@@ -11,7 +10,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/view"
 )
 
@@ -53,6 +51,7 @@ type Panel struct {
 	backdropVer    ui.Signal[uint64]
 	statusVer      ui.Signal[uint64]
 	clockVer       ui.Signal[uint64]
+	clockMinVer    ui.Signal[uint64]
 	layoutVer      ui.Signal[uint64]
 	statsVer       ui.Signal[uint64]
 	audioVer       ui.Signal[uint64]
@@ -251,6 +250,9 @@ func (p *Panel) snapPagerImmediate(page int) {
 }
 
 func (p *Panel) SetStatus(status, message string) {
+	if p.status == status && p.message == message {
+		return
+	}
 	p.status = status
 	p.message = message
 	bump(&p.statusVer)
@@ -260,6 +262,9 @@ func (p *Panel) SetStatus(status, message string) {
 }
 
 func (p *Panel) SetBackdrop(b view.BackdropView) {
+	if p.backdrop == b {
+		return
+	}
 	p.backdrop = b
 	bump(&p.backdropVer)
 }
@@ -268,7 +273,11 @@ func (p *Panel) SetClock(hour, minute, second int) {
 	if p.clockH == hour && p.clockM == minute && p.clockS == second {
 		return
 	}
+	minChanged := p.clockH != hour || p.clockM != minute
 	p.clockH, p.clockM, p.clockS = hour, minute, second
+	if minChanged {
+		bump(&p.clockMinVer)
+	}
 	bump(&p.clockVer)
 }
 
@@ -277,6 +286,9 @@ func (p *Panel) SetStatsEnabled(enabled bool) {
 		return
 	}
 	p.statsEnabled = enabled
+	if !enabled && p.statsScroll != nil {
+		p.statsScroll.ScrollTo(0, 0)
+	}
 	if !p.layoutLoaded {
 		return
 	}
@@ -308,18 +320,6 @@ func (p *Panel) SetLayout(pages []view.PageView) {
 	bump(&p.statusVer)
 }
 
-func mediaOnlyPositionChanged(oldCard, newCard view.CardView) bool {
-	if oldCard.Kind != view.CardMedia || newCard.Kind != view.CardMedia {
-		return false
-	}
-	a, b := oldCard.Media, newCard.Media
-	if !a.Active || !b.Active || (a.Position < 0) != (b.Position < 0) {
-		return false
-	}
-	a.Position = b.Position
-	return reflect.DeepEqual(a, b)
-}
-
 func (p *Panel) UpdatePage(page int, pv view.PageView) {
 	if page < 0 || page >= len(p.pages) {
 		return
@@ -337,7 +337,7 @@ func (p *Panel) UpdatePage(page int, pv view.PageView) {
 						if mediaOnlyPositionChanged(cs.data, cell) {
 							cs.data.Media.Position = cell.Media.Position
 							bump(&cs.mediaPosVer)
-						} else if !reflect.DeepEqual(cs.data, cell) {
+						} else if !cardDataEqual(cs.data, cell) {
 							cs.data = cell
 							bump(&cs.ver)
 						}
@@ -412,11 +412,13 @@ func (p *Panel) KeepPage(count int) {
 }
 
 func (p *Panel) SetSheet(open bool, s view.SheetView) {
-	structureChanged := p.updateSheetState(open, s)
+	structureChanged, dataChanged := p.updateSheetState(open, s)
 	if structureChanged {
 		bump(&p.sheetOpenVer)
 	}
-	bump(&p.sheetVer)
+	if structureChanged || dataChanged {
+		bump(&p.sheetVer)
+	}
 }
 
 func (p *Panel) SetMotion(lively, resting bool) {
@@ -461,45 +463,6 @@ func (p *Panel) SetVolumeHUD(visible bool, volume uint8, nightMuted bool) {
 		bump(&p.hudOpenVer)
 	}
 	bump(&p.hudVer)
-}
-
-func (p *Panel) motionShouldRun() bool {
-	if p.resting || p.statsShown {
-		return false
-	}
-	if p.sheet.open && p.sheet.data.Kind == look.SheetWeather {
-		return true
-	}
-	return p.currentPage >= 0 && p.currentPage < len(p.pages) && p.pages[p.currentPage].page.Moving
-}
-
-func (p *Panel) currentMotionT(now time.Time) float32 {
-	if p.headless {
-		return p.motionT
-	}
-	if !p.motionShouldRun() {
-		p.lastMotionTick = time.Time{}
-		return p.motionT
-	}
-	if !p.lastMotionTick.IsZero() {
-		dt := now.Sub(p.lastMotionTick).Seconds()
-		if dt > 0 && dt < 1.0 {
-			p.motionT += float32(dt)
-		}
-	}
-	p.lastMotionTick = now
-	return p.motionT
-}
-
-func (p *Panel) scheduleMotionPainter(pt *ui.Painter) {
-	if p.headless || !p.motionShouldRun() {
-		return
-	}
-	if p.lively {
-		pt.AnimationFrameRate(30)
-	} else {
-		pt.RepaintAfter(200 * time.Millisecond)
-	}
 }
 
 func (p *Panel) virtualNow() time.Time {

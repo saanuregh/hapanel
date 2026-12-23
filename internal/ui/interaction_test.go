@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/saanuregh/hapanel/internal/art"
 	"github.com/saanuregh/hapanel/internal/dashboard"
 	"github.com/saanuregh/hapanel/internal/graph"
 	"github.com/saanuregh/hapanel/internal/ha"
@@ -701,7 +702,150 @@ func TestCloseSheetFromUIResetsEntityKeyAndScrollSynchronously(t *testing.T) {
 		t.Fatalf("closeSheetFromUI left stale state: open=%v key=%q pending=%v",
 			p.sheet.open, p.sheet.entityKey, p.sheet.sliderPending)
 	}
-	if !p.updateSheetState(true, s) {
+	if structureChanged, _ := p.updateSheetState(true, s); !structureChanged {
 		t.Fatalf("reopening same sheet after closeSheetFromUI should report structureChanged=true")
+	}
+}
+
+func TestVolumeHUDHideBeforeMountUnmountsCleanly(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	// Show and hide before the first frame mounts opaAnim.
+	p.SetVolumeHUD(true, 50, false)
+	p.SetVolumeHUD(false, 50, false)
+	if p.volHUD.shown || p.volHUD.fadingOut {
+		t.Fatalf("expected immediate unmount before mount, got shown=%v fadingOut=%v",
+			p.volHUD.shown, p.volHUD.fadingOut)
+	}
+	p.Advance(200)
+	if p.volHUD.shown || p.volHUD.fadingOut {
+		t.Fatalf("HUD remained mounted after advance: shown=%v fadingOut=%v",
+			p.volHUD.shown, p.volHUD.fadingOut)
+	}
+}
+
+func TestSetSheetSkipsRebuildWhenDataUnchanged(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	s := view.SheetView{
+		Kind:         look.SheetLight,
+		Name:         "Lamp",
+		Value:        "50%",
+		Since:        "Changed 5 min ago",
+		Accent:       0xffbe6b,
+		On:           true,
+		Available:    true,
+		CanToggle:    true,
+		Level:        0.50,
+		LevelLabel:   "Brightness",
+		PresetTarget: -1,
+		SwatchTarget: -1,
+	}
+	p.SetSheet(true, s)
+	p.Advance(200)
+
+	verBefore := p.sheetVer.Peek()
+	openBefore := p.sheetOpenVer.Peek()
+
+	// Identical 60s refreshAll() push must not bump sheetVer or sheetOpenVer.
+	p.SetSheet(true, s)
+	if p.sheetVer.Peek() != verBefore || p.sheetOpenVer.Peek() != openBefore {
+		t.Fatalf("identical SetSheet bumped signals: ver %d->%d open %d->%d",
+			verBefore, p.sheetVer.Peek(), openBefore, p.sheetOpenVer.Peek())
+	}
+
+	// Real change must bump sheetVer without bumping sheetOpenVer.
+	s.Value = "60%"
+	s.Level = 0.60
+	p.SetSheet(true, s)
+	if p.sheetVer.Peek() != verBefore+1 || p.sheetOpenVer.Peek() != openBefore {
+		t.Fatalf("updated SetSheet signals: ver %d->%d open %d->%d",
+			verBefore, p.sheetVer.Peek(), openBefore, p.sheetOpenVer.Peek())
+	}
+}
+
+func TestSetClockOnlyBumpsMinuteSignalOnMinuteChange(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	p.SetClock(10, 30, 1)
+	minV := p.clockMinVer.Peek()
+	secV := p.clockVer.Peek()
+
+	// Same minute, next second: only clockVer bumps.
+	p.SetClock(10, 30, 2)
+	if p.clockMinVer.Peek() != minV {
+		t.Fatalf("clockMinVer bumped on second-only tick: %d -> %d", minV, p.clockMinVer.Peek())
+	}
+	if p.clockVer.Peek() != secV+1 {
+		t.Fatalf("clockVer did not bump on second tick: %d -> %d", secV, p.clockVer.Peek())
+	}
+
+	// Next minute: both bump.
+	p.SetClock(10, 31, 0)
+	if p.clockMinVer.Peek() != minV+1 || p.clockVer.Peek() != secV+2 {
+		t.Fatalf("minute tick did not bump both signals: min %d->%d sec %d->%d",
+			minV, p.clockMinVer.Peek(), secV, p.clockVer.Peek())
+	}
+}
+
+func TestUpdatePageMediaPositionFastPathAvoidsFullRebuild(t *testing.T) {
+	p, err := New(432, 898, 1.0, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer p.Close()
+
+	artBuf := make([]byte, 124*124*4)
+	makePage := func(pos float32) view.PageView {
+		return view.PageView{
+			Title: "Media",
+			Sections: []view.SectionView{{
+				Rows: []view.RowView{{
+					Cells: []view.CardView{{
+						Kind: view.CardMedia,
+						Span: 12,
+						Card: 0,
+						Media: view.MediaView{
+							Active:   true,
+							Playing:  true,
+							Title:    "Track",
+							Artist:   "Artist",
+							HasArt:   true,
+							ArtGen:   42,
+							Art:      art.Shaped{Width: 124, Height: 124, BGRA: artBuf},
+							Position: pos,
+						},
+					}},
+				}},
+			}},
+		}
+	}
+
+	p.SetLayout([]view.PageView{makePage(0.25)})
+	p.Advance(40)
+
+	cs := p.pages[0].cards[0]
+	ver0 := cs.ver.Peek()
+	pos0 := cs.mediaPosVer.Peek()
+
+	// Position-only 1s tick must use the mediaPosVer fast path, never rebuilding the card.
+	p.UpdatePage(0, makePage(0.26))
+	if cs.ver.Peek() != ver0 {
+		t.Fatalf("position-only media tick bumped full card ver: %d -> %d", ver0, cs.ver.Peek())
+	}
+	if cs.mediaPosVer.Peek() != pos0+1 {
+		t.Fatalf("position-only media tick did not bump mediaPosVer: %d -> %d", pos0, cs.mediaPosVer.Peek())
 	}
 }

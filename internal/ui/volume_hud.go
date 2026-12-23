@@ -56,7 +56,7 @@ func (p *Panel) updateVolumeHUD(visible bool, volume uint8, nightMuted bool) boo
 		return false
 	}
 	h.visible = false
-	if h.opaAnim != nil && h.opaAnim.Peek() <= 0.001 {
+	if h.opaAnim == nil || h.opaAnim.Peek() <= 0.001 {
 		h.shown = false
 		h.fadingOut = false
 		h.opaAnim = nil

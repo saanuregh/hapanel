@@ -140,6 +140,12 @@ func (p *Panel) RunApp(ctx context.Context, ctrl *view.Controller, display mygo.
 		}
 	})
 
+	defer func() {
+		p.mailbox.mu.Lock()
+		p.mailbox.wake = nil
+		p.mailbox.mu.Unlock()
+	}()
+
 	stopQuit := context.AfterFunc(ctx, func() {
 		mygo.App.Quit()
 	})

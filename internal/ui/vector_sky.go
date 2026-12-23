@@ -2,10 +2,50 @@ package ui
 
 import (
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/saanuregh/hapanel/internal/look"
 )
+
+func (p *Panel) motionShouldRun() bool {
+	if p.resting || p.statsShown {
+		return false
+	}
+	if p.sheet.open && p.sheet.data.Kind == look.SheetWeather {
+		return true
+	}
+	return p.currentPage >= 0 && p.currentPage < len(p.pages) && p.pages[p.currentPage].page.Moving
+}
+
+func (p *Panel) currentMotionT(now time.Time) float32 {
+	if p.headless {
+		return p.motionT
+	}
+	if !p.motionShouldRun() {
+		p.lastMotionTick = time.Time{}
+		return p.motionT
+	}
+	if !p.lastMotionTick.IsZero() {
+		dt := now.Sub(p.lastMotionTick).Seconds()
+		if dt > 0 && dt < 1.0 {
+			p.motionT += float32(dt)
+		}
+	}
+	p.lastMotionTick = now
+	return p.motionT
+}
+
+func (p *Panel) scheduleMotionPainter(pt *ui.Painter) {
+	if p.headless || !p.motionShouldRun() {
+		return
+	}
+	if p.lively {
+		pt.AnimationFrameRate(30)
+	} else {
+		pt.RepaintAfter(200 * time.Millisecond)
+	}
+}
 
 func posMod32(a, m float32) float32 {
 	if m <= 0 {

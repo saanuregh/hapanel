@@ -69,7 +69,11 @@ func (p *Panel) buildClockCard(page, section, cardIdx int, width float32, ck vie
 					paintAnalogClock(pt, r, ticks, secs, p.clockH, p.clockM, p.clockS)
 				})
 				ui.Effect(func() {
-					_ = p.clockVer.Get()
+					if secs {
+						_ = p.clockVer.Get()
+					} else {
+						_ = p.clockMinVer.Get()
+					}
 					face.Repaint()
 				})
 			})
@@ -82,7 +86,7 @@ func (p *Panel) buildClockCard(page, section, cardIdx int, width float32, ck vie
 			twelveHour := ck.TwelveHour
 			ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.End), s.Gap(4)).Children(func() {
 				ui.Text(func() string {
-					_ = p.clockVer.Get()
+					_ = p.clockMinVer.Get()
 					if twelveHour {
 						h12 := (p.clockH+11)%12 + 1
 						return fmt.Sprintf("%d:%02d", h12, p.clockM)
@@ -96,7 +100,7 @@ func (p *Panel) buildClockCard(page, section, cardIdx int, width float32, ck vie
 					ui.Column().Style(s.Justify(s.End), s.Align(s.Start), s.Padding(0, 0, d*0.16, 0)).Children(func() {
 						if ck.TwelveHour {
 							ui.Text(func() string {
-								_ = p.clockVer.Get()
+								_ = p.clockMinVer.Get()
 								if p.clockH < 12 {
 									return "AM"
 								}

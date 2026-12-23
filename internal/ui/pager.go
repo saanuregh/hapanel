@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"time"
 
@@ -43,6 +44,45 @@ func (ps *pageSlot) rebuildCards(pv view.PageView) {
 		}
 	}
 	ps.cards = cards
+}
+
+func mediaHeaderEqual(a, b view.MediaView) bool {
+	return a.Name == b.Name &&
+		a.Title == b.Title &&
+		a.Artist == b.Artist &&
+		a.Active == b.Active &&
+		a.Playing == b.Playing &&
+		a.State == b.State &&
+		a.HasArt == b.HasArt &&
+		a.ArtURL == b.ArtURL &&
+		a.ArtGen == b.ArtGen &&
+		a.Art.Width == b.Art.Width &&
+		a.Art.Height == b.Art.Height &&
+		a.Tint == b.Tint &&
+		a.PrevAction == b.PrevAction &&
+		a.PlayAction == b.PlayAction &&
+		a.NextAction == b.NextAction
+}
+
+func mediaOnlyPositionChanged(oldCard, newCard view.CardView) bool {
+	if oldCard.Kind != view.CardMedia || newCard.Kind != view.CardMedia {
+		return false
+	}
+	a, b := oldCard.Media, newCard.Media
+	if !a.Active || !b.Active || (a.Position < 0) != (b.Position < 0) {
+		return false
+	}
+	return mediaHeaderEqual(a, b)
+}
+
+func cardDataEqual(a, b view.CardView) bool {
+	if a.Kind != b.Kind || a.Card != b.Card || a.Span != b.Span || a.Start != b.Start {
+		return false
+	}
+	if a.Kind == view.CardMedia {
+		return mediaHeaderEqual(a.Media, b.Media) && a.Media.Position == b.Media.Position
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 func pageLayoutMatches(a, b view.PageView) bool {
