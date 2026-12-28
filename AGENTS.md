@@ -20,7 +20,7 @@
 - **Two build profiles:**
   - Default (`CGO_ENABLED=0`): runs in a desktop window when a display server is present, or
     directly on Linux DRM/KMS (`libinput`/`evdev`, CPU dumb buffers by default or GBM/EGL GLES 3.0
-    via `MYGO_GPU=1`).
+    via `HAPANEL_GPU=1`).
   - Static kiosk (`CGO_ENABLED=0 -tags mygo_drm`): 100% static binary with zero `.so` / `purego`
     dependencies (pure-Go DRM dumb buffers + `evdev` + pure-Go `gotext`).
 - **Dark theme only:** Colours, opacities, and type tokens live in `internal/ui/theme.go`
