@@ -43,3 +43,8 @@ jobs:
           for package in hapanel hapanel-egl desktop; do
             nix run ".#$package" -- --version
           done
+
+  deb:
+    uses: ./.github/workflows/deb.yml
+    with:
+      version: 0.0.1
