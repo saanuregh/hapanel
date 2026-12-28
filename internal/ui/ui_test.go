@@ -19,8 +19,9 @@ import (
 )
 
 func TestBackendName(t *testing.T) {
-	if got := BackendName(); got != "headless" {
-		t.Fatalf("BackendName() = %q, want %q", got, "headless")
+	got := BackendName()
+	if got != "mygo" && got != "mygo-drm" {
+		t.Fatalf("BackendName() = %q, want %q or %q", got, "mygo", "mygo-drm")
 	}
 }
 
@@ -670,14 +671,8 @@ func TestPagerSwipeRespectsScrollOneAndThreshold(t *testing.T) {
 
 	swipe := func(deltaX int32, steps int, stepMS uint32) int {
 		startX, y := int32(540), int32(1000)
-		p.pointer(startX, y, true)
-		p.Advance(stepMS)
-		for i := 1; i <= steps; i++ {
-			x := startX + (deltaX*int32(i))/int32(steps)
-			p.pointer(x, y, true)
-			p.Advance(stepMS)
-		}
-		p.pointer(startX+deltaX, y, false)
+		dur := time.Duration(steps) * time.Duration(stepMS) * time.Millisecond
+		p.swipe(startX, y, startX+deltaX, y, dur)
 		p.Advance(800)
 
 		page := -1

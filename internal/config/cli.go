@@ -30,6 +30,7 @@ OPTIONS:
         --audio-volume <0-100>        Audio feedback volume percentage (default: 40)
         --audio-mute-at-night <BOOL>  Mute audio feedback at night (default: true)
         --scale <FLOAT>               UI scale factor (default: auto)
+        --gpu                         Enable GBM/EGL OpenGL ES 3.0 on DRM (default: false; ignored on mygo_drm static builds)
     -h, --help                        Print help and exit
     -V, --version                     Print version and exit
 
@@ -38,7 +39,7 @@ ENVIRONMENT:
     HAPANEL_STATS, HAPANEL_BATTERY, HAPANEL_BACKLIGHT,
     HAPANEL_DAY_BRIGHTNESS, HAPANEL_NIGHT_BRIGHTNESS,
     HAPANEL_HAPTICS, HAPANEL_AUDIO, HAPANEL_AUDIO_VOLUME,
-    HAPANEL_AUDIO_MUTE_AT_NIGHT, HAPANEL_SCALE_FACTOR,
+    HAPANEL_AUDIO_MUTE_AT_NIGHT, HAPANEL_SCALE_FACTOR, HAPANEL_GPU,
     CREDENTIALS_DIRECTORY (reads ha-token when no token file is set)
 `, Version)
 }
@@ -241,6 +242,16 @@ func parseArgs(args []string) (cliOverrides, error) {
 				return out, err
 			}
 			out.scaleFactor = &v
+		case "--gpu":
+			v := true
+			if hasInline {
+				var err error
+				v, err = parseBool(inlineVal, flag)
+				if err != nil {
+					return out, err
+				}
+			}
+			out.gpu = &v
 		case "--token":
 			return out, errors.New("raw --token is not supported (it leaks in process lists); use --token-file")
 		default:

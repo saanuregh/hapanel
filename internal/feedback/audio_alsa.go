@@ -1,129 +1,184 @@
-//go:build linux && cgo
+//go:build linux && !mygo_drm
 
 package feedback
 
-/*
-#cgo pkg-config: alsa
-#include <alsa/asoundlib.h>
-#include <errno.h>
-#include <stdint.h>
-#include <stdlib.h>
-
-static int alsa_open_playback(const char *device, unsigned int rate, unsigned int latency_us, snd_pcm_t **out) {
-	snd_pcm_t *pcm = NULL;
-	int err = snd_pcm_open(&pcm, device, SND_PCM_STREAM_PLAYBACK, 0);
-	if (err < 0) {
-		return err;
-	}
-	err = snd_pcm_set_params(
-		pcm,
-		SND_PCM_FORMAT_S16_LE,
-		SND_PCM_ACCESS_RW_INTERLEAVED,
-		1,
-		rate,
-		1,
-		latency_us
-	);
-	if (err < 0) {
-		snd_pcm_close(pcm);
-		return err;
-	}
-	*out = pcm;
-	return 0;
-}
-
-static int alsa_write_all(snd_pcm_t *pcm, const int16_t *buf, size_t frames) {
-	size_t written = 0;
-	int recoveries = 0;
-	while (written < frames) {
-		snd_pcm_sframes_t n = snd_pcm_writei(pcm, buf + written, frames - written);
-		if (n == -EINTR) {
-			continue;
-		}
-		if (n < 0) {
-			if (++recoveries > 3) {
-				return (int)n;
-			}
-			int rerr = snd_pcm_recover(pcm, (int)n, 1);
-			if (rerr < 0) {
-				return rerr;
-			}
-			continue;
-		}
-		if (n == 0) {
-			return -EIO;
-		}
-		written += (size_t)n;
-	}
-	return 0;
-}
-*/
-import "C"
-
 import (
 	"fmt"
+	"runtime"
+	"sync"
+	"syscall"
 	"unsafe"
+
+	"github.com/ebitengine/purego"
 )
+
+const (
+	// Stable ALSA PCM enum values (<alsa/pcm.h>).
+	sndPCMStreamPlayback      int32 = 0
+	sndPCMFormatS16LE         int32 = 2
+	sndPCMAccessRWInterleaved int32 = 3
+)
+
+type alsaLib struct {
+	pcmOpen      func(pcm *uintptr, name string, stream int32, mode int32) int32
+	pcmSetParams func(pcm uintptr, format int32, access int32, channels uint32, rate uint32, softResample int32, latency uint32) int32
+	pcmWritei    func(pcm uintptr, buf unsafe.Pointer, size uintptr) int
+	pcmRecover   func(pcm uintptr, err int32, silent int32) int32
+	pcmDrain     func(pcm uintptr) int32
+	pcmDrop      func(pcm uintptr) int32
+	pcmClose     func(pcm uintptr) int32
+	strerror     func(errnum int32) string
+}
+
+var (
+	alsaOnce sync.Once
+	alsaAPI  *alsaLib
+	alsaErr  error
+)
+
+func loadALSA() (*alsaLib, error) {
+	alsaOnce.Do(func() {
+		var handle uintptr
+		var lastErr error
+		for _, name := range []string{"libasound.so.2", "libasound.so"} {
+			h, err := purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_LOCAL)
+			if err == nil {
+				handle = h
+				break
+			}
+			lastErr = err
+		}
+		if handle == 0 {
+			alsaErr = fmt.Errorf("loading libasound.so.2: %w", lastErr)
+			return
+		}
+
+		api := &alsaLib{}
+		register := func(fn any, sym string) error {
+			ptr, err := purego.Dlsym(handle, sym)
+			if err != nil {
+				return fmt.Errorf("resolving %s: %w", sym, err)
+			}
+			purego.RegisterFunc(fn, ptr)
+			return nil
+		}
+		for _, binding := range []struct {
+			fn  any
+			sym string
+		}{
+			{&api.pcmOpen, "snd_pcm_open"},
+			{&api.pcmSetParams, "snd_pcm_set_params"},
+			{&api.pcmWritei, "snd_pcm_writei"},
+			{&api.pcmRecover, "snd_pcm_recover"},
+			{&api.pcmDrain, "snd_pcm_drain"},
+			{&api.pcmDrop, "snd_pcm_drop"},
+			{&api.pcmClose, "snd_pcm_close"},
+			{&api.strerror, "snd_strerror"},
+		} {
+			if err := register(binding.fn, binding.sym); err != nil {
+				alsaErr = err
+				return
+			}
+		}
+		alsaAPI = api
+	})
+	return alsaAPI, alsaErr
+}
 
 type alsaPCMSink struct{}
 
 type alsaStream struct {
-	pcm *C.snd_pcm_t
+	api *alsaLib
+	pcm uintptr
 }
 
-func alsaError(op string, code C.int) error {
-	return fmt.Errorf("%s: %s (%d)", op, C.GoString(C.snd_strerror(code)), int(code))
+func (a *alsaLib) formatErr(op string, code int32) error {
+	return fmt.Errorf("%s: %s (%d)", op, a.strerror(code), code)
 }
 
 func (alsaPCMSink) Open(device string) (pcmStream, error) {
-	cDev := C.CString(device)
-	defer C.free(unsafe.Pointer(cDev))
-
-	var pcm *C.snd_pcm_t
-	if err := C.alsa_open_playback(cDev, audioSampleRate, audioLatencyUS, &pcm); err < 0 {
-		return nil, alsaError("alsa open", err)
+	api, err := loadALSA()
+	if err != nil {
+		return nil, err
 	}
-	return &alsaStream{pcm: pcm}, nil
+
+	var pcm uintptr
+	if code := api.pcmOpen(&pcm, device, sndPCMStreamPlayback, 0); code < 0 {
+		return nil, api.formatErr("alsa open", code)
+	}
+	if code := api.pcmSetParams(
+		pcm,
+		sndPCMFormatS16LE,
+		sndPCMAccessRWInterleaved,
+		1,
+		audioSampleRate,
+		1,
+		audioLatencyUS,
+	); code < 0 {
+		api.pcmClose(pcm)
+		return nil, api.formatErr("alsa open", code)
+	}
+	return &alsaStream{api: api, pcm: pcm}, nil
 }
 
 func (s *alsaStream) Write(samples []int16) error {
-	if len(samples) == 0 || s.pcm == nil {
+	if len(samples) == 0 || s.pcm == 0 {
 		return nil
 	}
-	if err := C.alsa_write_all(s.pcm, (*C.int16_t)(unsafe.Pointer(&samples[0])), C.size_t(len(samples))); err < 0 {
-		return alsaError("alsa write", err)
+	written := 0
+	recoveries := 0
+	for written < len(samples) {
+		n := s.api.pcmWritei(s.pcm, unsafe.Pointer(&samples[written]), uintptr(len(samples)-written))
+		runtime.KeepAlive(samples)
+		if n == -int(syscall.EINTR) {
+			continue
+		}
+		if n < 0 {
+			recoveries++
+			if recoveries > 3 {
+				return s.api.formatErr("alsa write", int32(n))
+			}
+			if rerr := s.api.pcmRecover(s.pcm, int32(n), 1); rerr < 0 {
+				return s.api.formatErr("alsa write", rerr)
+			}
+			continue
+		}
+		if n == 0 {
+			return s.api.formatErr("alsa write", -int32(syscall.EIO))
+		}
+		written += n
 	}
 	return nil
 }
 
 func (s *alsaStream) Drain() error {
-	if s.pcm == nil {
+	if s.pcm == 0 {
 		return nil
 	}
-	if err := C.snd_pcm_drain(s.pcm); err < 0 {
-		return alsaError("alsa drain", err)
+	if code := s.api.pcmDrain(s.pcm); code < 0 {
+		return s.api.formatErr("alsa drain", code)
 	}
 	return nil
 }
 
 func (s *alsaStream) Drop() error {
-	if s.pcm == nil {
+	if s.pcm == 0 {
 		return nil
 	}
-	if err := C.snd_pcm_drop(s.pcm); err < 0 {
-		return alsaError("alsa drop", err)
+	if code := s.api.pcmDrop(s.pcm); code < 0 {
+		return s.api.formatErr("alsa drop", code)
 	}
 	return nil
 }
 
 func (s *alsaStream) Close() error {
-	if s.pcm == nil {
+	if s.pcm == 0 {
 		return nil
 	}
 	pcm := s.pcm
-	s.pcm = nil
-	if err := C.snd_pcm_close(pcm); err < 0 {
-		return alsaError("alsa close", err)
+	s.pcm = 0
+	if code := s.api.pcmClose(pcm); code < 0 {
+		return s.api.formatErr("alsa close", code)
 	}
 	return nil
 }

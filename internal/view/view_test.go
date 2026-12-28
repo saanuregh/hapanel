@@ -293,6 +293,44 @@ func TestPagesStatsPollingIdleRestAndNightBrightness(t *testing.T) {
 	}
 }
 
+func TestStatsPreSampledWhenAdjacentWithoutPolling(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "proc"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "proc/stat"), []byte("cpu  100 0 100 800 0 0 0 0\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte("MemTotal: 1048576 kB\nMemAvailable: 524288 kB\n"), 0o644)
+
+	h := newHarness(t, WithStats(true, root, ""))
+	h.applyLayout(`{"views":[
+		{"title":"Home","cards":[{"type":"tile","entity":"light.a"}]},
+		{"title":"Office","cards":[{"type":"tile","entity":"light.b"}]}
+	]}`)
+
+	if h.c.CurrentPage() != 0 || h.r.statsCalls != 0 {
+		t.Fatalf("on page 0: page=%d statsCalls=%d", h.c.CurrentPage(), h.r.statsCalls)
+	}
+
+	// Moving to page 1 (adjacent to Stats) pre-samples stats once without starting polling.
+	h.c.ShowPage(1)
+	if h.c.StatsShown() || h.r.statsCalls != 1 || len(h.r.stats) == 0 {
+		t.Fatalf("on adjacent page: shown=%v calls=%d tiles=%d", h.c.StatsShown(), h.r.statsCalls, len(h.r.stats))
+	}
+	h.advance(10 * time.Second)
+	if h.r.statsCalls != 1 {
+		t.Fatalf("stats polled while merely adjacent to Stats: calls=%d", h.r.statsCalls)
+	}
+
+	// Entering Stats starts polling and computes the 1s CPU delta cleanly.
+	h.c.ShowPage(2)
+	if !h.c.StatsShown() {
+		t.Fatalf("expected StatsShown=true on stats page")
+	}
+	_ = os.WriteFile(filepath.Join(root, "proc/stat"), []byte("cpu  200 0 100 900 0 0 0 0\n"), 0o644)
+	h.advance(time.Second)
+	if h.r.stats[0].Value != "50%" {
+		t.Fatalf("1s CPU delta after pre-sample: cpu=%q, want 50%%", h.r.stats[0].Value)
+	}
+}
+
 func TestSheetsAndControlsAndSensorTap(t *testing.T) {
 	h := newHarness(t)
 	h.applyLayout(`{"views":[{"cards":[{"type":"tile","entity":"light.neon","name":"Neon"},{"type":"tile","entity":"fan.purifier"},{"type":"tile","entity":"sensor.temp","features":[{"type":"trend-graph"}]}]}]}`)

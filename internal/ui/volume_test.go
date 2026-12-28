@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/saanuregh/hapanel/internal/look"
 	"github.com/saanuregh/hapanel/internal/sys"
@@ -154,6 +155,23 @@ func TestStatsVolumeSliderNoPagerSwipeAndMute(t *testing.T) {
 	p.pointer(338, sliderY, false)
 	p.Advance(40)
 	_ = p.PollEvents()
+
+	// Touch swipe across the volume slider must NOT swipe the pager off Stats.
+	p.swipe(340, sliderY, 120, sliderY, 80*time.Millisecond)
+	p.Advance(400)
+	evs = p.PollEvents()
+	gotSet = false
+	for _, ev := range evs {
+		if ev.Kind == view.EventPageChanged {
+			t.Fatalf("touch swipe on slider swiped pager to page %d", ev.Page)
+		}
+		if ev.Kind == view.EventVolumeSet {
+			gotSet = true
+		}
+	}
+	if !gotSet {
+		t.Fatalf("touch swipe on slider did not emit EventVolumeSet (events: %+v)", evs)
+	}
 
 	// Layout reload must preserve cached audio state on the recreated Stats page.
 	p.SetAudioVolume(true, 65, true)

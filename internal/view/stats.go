@@ -12,7 +12,13 @@ func (c *Controller) isStatsPage() bool {
 }
 
 func (c *Controller) syncStatsShown() {
-	c.setStatsShown(c.isStatsPage())
+	shown := c.isStatsPage()
+	c.setStatsShown(shown)
+	// Pre-sample once when the user reaches the page adjacent to Stats so
+	// dragging into Stats for the first time never flashes an empty tile grid.
+	if !shown && c.statsEnabled && len(c.lastStats) == 0 && c.haPageCount() > 0 && c.currentPage == c.haPageCount()-1 {
+		c.sampleStats()
+	}
 }
 
 func (c *Controller) setStatsShown(shown bool) {

@@ -9,31 +9,42 @@ jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install build and Linux DRM/SDL headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake ninja-build pkg-config \
-            libfreetype6-dev libdrm-dev libinput-dev libudev-dev \
-            libgbm-dev libegl-dev libgles-dev libsdl2-dev
       - name: Format check
         run: test -z "$(gofmt -l cmd internal assets)"
-      - name: Pure-Go tests and vet
+      - name: Pure-Go and race tests + vet
         run: |
-          CGO_ENABLED=0 go test ./internal/config ./internal/sys ./internal/graph ./internal/icons ./internal/art ./internal/look ./internal/dashboard ./internal/ha ./internal/view
-          go test -race ./internal/config ./internal/sys ./internal/graph ./internal/icons ./internal/art ./internal/look ./internal/dashboard ./internal/ha ./internal/view
-          go vet ./internal/config ./internal/sys ./internal/graph ./internal/icons ./internal/art ./internal/look ./internal/dashboard ./internal/ha ./internal/view
-      - name: Build LVGL and test headless UI
+          CGO_ENABLED=0 go test ./...
+          CGO_ENABLED=0 go test -tags mygo_drm ./...
+          go test -race ./...
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go vet -tags mygo_drm ./...
+      - name: Build default, static DRM, and screenshot binaries
         run: |
-          make MODE=headless lvgl
-          PKG_CONFIG_PATH="$PWD/build/headless/install/lib/pkgconfig" go test -race ./...
-          PKG_CONFIG_PATH="$PWD/build/headless/install/lib/pkgconfig" go vet ./...
-      - name: Build kiosk (DRM software), kiosk-egl, and desktop (SDL2)
+          make build
+          make build-drm
+          make screenshot
+
+  nix:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Flake check
+        run: nix flake check --print-build-logs
+      - name: Start each program
         run: |
-          make MODE=kiosk build
-          make MODE=kiosk-egl build
-          make MODE=desktop build
+          for package in hapanel hapanel-egl desktop; do
+            nix run ".#$package" -- --version
+          done
+
+  deb:
+    uses: ./.github/workflows/deb.yml
+    with:
+      version: 0.0.1

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -220,50 +221,55 @@ func TestAudioBurstMixerAndLifecycle(t *testing.T) {
 	clock := func() time.Time { return time.Unix(0, curTime.Load()) }
 
 	t.Run("cold lead-in, warm reopen, cold again, drain on normal close", func(t *testing.T) {
-		sink := newFakePCMSink()
-		a := newAudio(sink, "default", tones, clock)
-		defer a.Close()
+		synctest.Test(t, func(t *testing.T) {
+			sink := newFakePCMSink()
+			a := newAudio(sink, "default", tones, clock)
+			defer a.Close()
 
-		// 1) First burst: cold -> 2160 zero lead-in + 480 tone + 5760 tail, Drain + Close.
-		a.Play(CueTap)
-		st1 := <-sink.openDone
-		waitClosedStream(t, st1)
+			// 1) First burst: cold -> 2160 zero lead-in + 480 tone + 5760 tail, Drain + Close.
+			a.Play(CueTap)
+			st1 := <-sink.openDone
+			waitClosedStream(t, st1)
+			// The worker records the close time only after closing the stream.
+			synctest.Wait()
 
-		st1.mu.Lock()
-		if !st1.drained || st1.dropped || !st1.closed {
-			t.Errorf("st1 lifecycle = (drained=%v dropped=%v closed=%v), want (true, false, true)", st1.drained, st1.dropped, st1.closed)
-		}
-		if idx := firstNonZero(st1.samples); idx != 2160 {
-			t.Errorf("cold burst firstNonZero = %d, want 2160 (45ms)", idx)
-		}
-		if tz := trailingZeros(st1.samples); tz < 5760 {
-			t.Errorf("cold burst trailingZeros = %d, want >= 5760 (120ms)", tz)
-		}
-		st1.mu.Unlock()
+			st1.mu.Lock()
+			if !st1.drained || st1.dropped || !st1.closed {
+				t.Errorf("st1 lifecycle = (drained=%v dropped=%v closed=%v), want (true, false, true)", st1.drained, st1.dropped, st1.closed)
+			}
+			if idx := firstNonZero(st1.samples); idx != 2160 {
+				t.Errorf("cold burst firstNonZero = %d, want 2160 (45ms)", idx)
+			}
+			if tz := trailingZeros(st1.samples); tz < 5760 {
+				t.Errorf("cold burst trailingZeros = %d, want >= 5760 (120ms)", tz)
+			}
+			st1.mu.Unlock()
 
-		// 2) Warm burst (2s later <= 4s): 0 lead-in.
-		curTime.Add(int64(2 * time.Second))
-		a.Play(CueTap)
-		st2 := <-sink.openDone
-		waitClosedStream(t, st2)
+			// 2) Warm burst (2s later <= 4s): 0 lead-in.
+			curTime.Add(int64(2 * time.Second))
+			a.Play(CueTap)
+			st2 := <-sink.openDone
+			waitClosedStream(t, st2)
+			synctest.Wait()
 
-		st2.mu.Lock()
-		if idx := firstNonZero(st2.samples); idx != 0 {
-			t.Errorf("warm burst firstNonZero = %d, want 0", idx)
-		}
-		st2.mu.Unlock()
+			st2.mu.Lock()
+			if idx := firstNonZero(st2.samples); idx != 0 {
+				t.Errorf("warm burst firstNonZero = %d, want 0", idx)
+			}
+			st2.mu.Unlock()
 
-		// 3) Cold again (5s later > 4s): 2160 zero lead-in again.
-		curTime.Add(int64(5 * time.Second))
-		a.Play(CueTap)
-		st3 := <-sink.openDone
-		waitClosedStream(t, st3)
+			// 3) Cold again (5s later > 4s): 2160 zero lead-in again.
+			curTime.Add(int64(5 * time.Second))
+			a.Play(CueTap)
+			st3 := <-sink.openDone
+			waitClosedStream(t, st3)
 
-		st3.mu.Lock()
-		if idx := firstNonZero(st3.samples); idx != 2160 {
-			t.Errorf("re-cold burst firstNonZero = %d, want 2160", idx)
-		}
-		st3.mu.Unlock()
+			st3.mu.Lock()
+			if idx := firstNonZero(st3.samples); idx != 2160 {
+				t.Errorf("re-cold burst firstNonZero = %d, want 2160", idx)
+			}
+			st3.mu.Unlock()
+		})
 	})
 
 	t.Run("live additive mixing with int16 saturation clamp", func(t *testing.T) {
@@ -363,107 +369,107 @@ func TestAudioBurstMixerAndLifecycle(t *testing.T) {
 	})
 
 	t.Run("open failure logs once per transition with 5s backoff", func(t *testing.T) {
-		sink := newFakePCMSink()
-		sink.openErr = errors.New("pipewire starting")
-		a := newAudio(sink, "default", tones, clock)
-		defer a.Close()
+		synctest.Test(t, func(t *testing.T) {
+			sink := newFakePCMSink()
+			sink.openErr = errors.New("pipewire starting")
+			a := newAudio(sink, "default", tones, clock)
+			defer a.Close()
 
-		var logs atomic.Int32
-		a.logf = func(string, ...any) { logs.Add(1) }
+			var logs atomic.Int32
+			a.logf = func(string, ...any) { logs.Add(1) }
 
-		// First cue triggers open failure and logs once.
-		a.Play(CueTap)
-		deadline := time.Now().Add(2 * time.Second)
-		for logs.Load() == 0 && time.Now().Before(deadline) {
-			time.Sleep(2 * time.Millisecond)
-		}
-		if logs.Load() != 1 {
-			t.Fatalf("initial failure logs = %d, want 1", logs.Load())
-		}
+			// First cue triggers open failure and logs once.
+			a.Play(CueTap)
+			synctest.Wait()
+			if logs.Load() != 1 {
+				t.Fatalf("initial failure logs = %d, want 1", logs.Load())
+			}
 
-		// Cues within 5s backoff are dropped without extra logs or Open calls.
-		curTime.Add(int64(2 * time.Second))
-		a.Play(CueTap)
-		time.Sleep(20 * time.Millisecond)
-		sink.mu.Lock()
-		callsDuringBackoff := sink.openCalls
-		sink.mu.Unlock()
-		if logs.Load() != 1 || callsDuringBackoff != 1 {
-			t.Errorf("during backoff: logs=%d openCalls=%d, want (1, 1)", logs.Load(), callsDuringBackoff)
-		}
+			// Cues within 5s backoff are dropped without extra logs or Open calls.
+			curTime.Add(int64(2 * time.Second))
+			a.Play(CueTap)
+			synctest.Wait()
+			sink.mu.Lock()
+			callsDuringBackoff := sink.openCalls
+			sink.mu.Unlock()
+			if logs.Load() != 1 || callsDuringBackoff != 1 {
+				t.Errorf("during backoff: logs=%d openCalls=%d, want (1, 1)", logs.Load(), callsDuringBackoff)
+			}
 
-		// After 5s backoff expires, still failing -> no second log on same failure streak.
-		curTime.Add(int64(4 * time.Second))
-		a.Play(CueTap)
-		time.Sleep(20 * time.Millisecond)
-		if logs.Load() != 1 {
-			t.Errorf("logs on continued failure = %d, want 1", logs.Load())
-		}
+			// After 5s backoff expires, still failing -> no second log on same failure streak.
+			curTime.Add(int64(4 * time.Second))
+			a.Play(CueTap)
+			synctest.Wait()
+			if logs.Load() != 1 {
+				t.Errorf("logs on continued failure = %d, want 1", logs.Load())
+			}
 
-		// After another 5s, open succeeds -> resets failure state.
-		curTime.Add(int64(6 * time.Second))
-		sink.mu.Lock()
-		sink.openErr = nil
-		sink.mu.Unlock()
-		a.Play(CueTap)
-		st := <-sink.openDone
-		waitClosedStream(t, st)
+			// After another 5s, open succeeds -> resets failure state.
+			curTime.Add(int64(6 * time.Second))
+			sink.mu.Lock()
+			sink.openErr = nil
+			sink.mu.Unlock()
+			a.Play(CueTap)
+			st := <-sink.openDone
+			waitClosedStream(t, st)
 
-		// Next failure is a new transition -> logs once more (total 2).
-		sink.mu.Lock()
-		sink.openErr = errors.New("pipewire restarted")
-		sink.mu.Unlock()
-		a.Play(CueTap)
-		deadline = time.Now().Add(2 * time.Second)
-		for logs.Load() < 2 && time.Now().Before(deadline) {
-			time.Sleep(2 * time.Millisecond)
-		}
-		if logs.Load() != 2 {
-			t.Errorf("logs after recovery + second failure = %d, want 2", logs.Load())
-		}
+			// Next failure is a new transition -> logs once more (total 2).
+			sink.mu.Lock()
+			sink.openErr = errors.New("pipewire restarted")
+			sink.mu.Unlock()
+			a.Play(CueTap)
+			synctest.Wait()
+			if logs.Load() != 2 {
+				t.Errorf("logs after recovery + second failure = %d, want 2", logs.Load())
+			}
+		})
 	})
 
 	t.Run("write failure applies 5s backoff and logs once per transition", func(t *testing.T) {
-		sink := newFakePCMSink()
-		sink.nextHook = func(st *fakeStreamRecord) {
-			st.writeErr = errors.New("broken pipe")
-		}
-		a := newAudio(sink, "default", tones, clock)
-		defer a.Close()
+		synctest.Test(t, func(t *testing.T) {
+			sink := newFakePCMSink()
+			sink.nextHook = func(st *fakeStreamRecord) {
+				st.writeErr = errors.New("broken pipe")
+			}
+			a := newAudio(sink, "default", tones, clock)
+			defer a.Close()
 
-		var logs atomic.Int32
-		a.logf = func(string, ...any) { logs.Add(1) }
+			var logs atomic.Int32
+			a.logf = func(string, ...any) { logs.Add(1) }
 
-		// First cue opens, fails Write, drops/closes, and logs once.
-		a.Play(CueTap)
-		st1 := <-sink.openDone
-		waitClosedStream(t, st1)
-		if logs.Load() != 1 {
-			t.Fatalf("first write failure logs = %d, want 1", logs.Load())
-		}
+			// First cue opens, fails Write, drops/closes, and logs once.
+			a.Play(CueTap)
+			st1 := <-sink.openDone
+			waitClosedStream(t, st1)
+			// The worker closes the stream before it logs and starts the backoff.
+			synctest.Wait()
+			if logs.Load() != 1 {
+				t.Fatalf("first write failure logs = %d, want 1", logs.Load())
+			}
 
-		// Cues within 5s backoff do not re-open or log again.
-		curTime.Add(int64(2 * time.Second))
-		a.Play(CueTap)
-		time.Sleep(20 * time.Millisecond)
-		sink.mu.Lock()
-		callsDuringBackoff := sink.openCalls
-		sink.mu.Unlock()
-		if logs.Load() != 1 || callsDuringBackoff != 1 {
-			t.Errorf("during write backoff: logs=%d openCalls=%d, want (1, 1)", logs.Load(), callsDuringBackoff)
-		}
+			// Cues within 5s backoff do not re-open or log again.
+			curTime.Add(int64(2 * time.Second))
+			a.Play(CueTap)
+			synctest.Wait()
+			sink.mu.Lock()
+			callsDuringBackoff := sink.openCalls
+			sink.mu.Unlock()
+			if logs.Load() != 1 || callsDuringBackoff != 1 {
+				t.Errorf("during write backoff: logs=%d openCalls=%d, want (1, 1)", logs.Load(), callsDuringBackoff)
+			}
 
-		// After 5s backoff, write succeeds -> recovers and clears failure state.
-		curTime.Add(int64(4 * time.Second))
-		sink.mu.Lock()
-		sink.nextHook = nil
-		sink.mu.Unlock()
-		a.Play(CueTap)
-		st2 := <-sink.openDone
-		waitClosedStream(t, st2)
-		if logs.Load() != 1 {
-			t.Errorf("logs after recovery = %d, want 1", logs.Load())
-		}
+			// After 5s backoff, write succeeds -> recovers and clears failure state.
+			curTime.Add(int64(4 * time.Second))
+			sink.mu.Lock()
+			sink.nextHook = nil
+			sink.mu.Unlock()
+			a.Play(CueTap)
+			st2 := <-sink.openDone
+			waitClosedStream(t, st2)
+			if logs.Load() != 1 {
+				t.Errorf("logs after recovery = %d, want 1", logs.Load())
+			}
+		})
 	})
 }
 

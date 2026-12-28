@@ -1,15 +1,16 @@
 {
   lib,
+  stdenv,
   buildGoModule,
-  pkg-config,
   addDriverRunpath,
   alsa-lib,
   libGL,
   libgbm,
-  lvgl,
-  mode ? "kiosk", # "headless" | "desktop" | "kiosk" | "kiosk-egl"
+  libinput,
+  mode ? "kiosk", # "kiosk" (static -tags mygo_drm) | "kiosk-egl" (dynamic purego GPU+DRM) | "desktop"
 }:
 let
+  isStatic = mode == "kiosk";
   isEGL = mode == "kiosk-egl";
   pname =
     if mode == "kiosk" then
@@ -18,6 +19,15 @@ let
       "hapanel-egl"
     else
       "hapanel-${mode}";
+  runpath = lib.makeLibraryPath (
+    lib.optional isEGL addDriverRunpath.driverLink
+    ++ [ alsa-lib ]
+    ++ lib.optionals isEGL [
+      libGL
+      libgbm
+      libinput
+    ]
+  );
 in
 buildGoModule {
   inherit pname;
@@ -35,50 +45,45 @@ buildGoModule {
     ];
   };
 
-  vendorHash = "sha256-yNrBPC0ARQft2h6kcJFWtJKSwjea7sUHBLc+g6BKOHk=";
+  vendorHash = "sha256-VTI0Pyay3iY+ZPzg7YtWmdAOtm4TOxmqUjJzmJsFJRU=";
 
-  nativeBuildInputs = [ pkg-config ] ++ lib.optionals isEGL [ addDriverRunpath ];
-  buildInputs = [
-    alsa-lib
-    lvgl
-  ];
+  env.CGO_ENABLED = "0";
+  tags = [
+    "mygo_nowebview"
+    "mygo_noinspector"
+  ]
+  ++ lib.optionals isStatic [ "mygo_drm" ];
 
   ldflags = [
     "-s"
     "-w"
+    # Nixpkgs' Go defaults GO_EXTLINK_ENABLED=1, which forces external linking for
+    # cross-builds (breaking purego without runtime/cgo and pulling libc into static builds).
+    "-linkmode=internal"
+  ]
+  # The linker writes these, not patchelf: on aarch64 patchelf moves the first segment down to
+  # address 0, which the kernel does not map for an unprivileged process, so it dies in exec.
+  ++ lib.optionals (!isStatic) [
+    "-I ${stdenv.cc.bintools.dynamicLinker}"
+    "-r ${runpath}"
+  ];
+  # Its RPATH shrinking would drop the libraries that are only opened at run time.
+  dontPatchELF = !isStatic;
+
+  subPackages = [
+    "cmd/hapanel"
+    "cmd/screenshot"
   ];
 
-  subPackages =
-    if mode == "headless" then
-      [
-        "cmd/hapanel"
-        "cmd/screenshot"
-      ]
-    else
-      [ "cmd/hapanel" ];
-
-  # Run the full Go + LVGL headless test suite on the headless check build;
-  # skip Cgo tests on DRM/SDL kiosk builds where no display exists in the sandbox.
-  doCheck = mode == "headless";
-  checkPhase = lib.optionalString (mode == "headless") ''
+  doCheck = true;
+  checkPhase = ''
     runHook preCheck
-    go test -race ./...
+    go test ./...
     runHook postCheck
   '';
 
-  # LVGL's EGL DRM driver loads libEGL.so.1 / libGLESv2.so.2 via dlopen at runtime.
-  postFixup = lib.optionalString isEGL ''
-    addDriverRunpath $out/bin/hapanel
-    patchelf --add-rpath ${
-      lib.makeLibraryPath [
-        libGL
-        libgbm
-      ]
-    } $out/bin/hapanel
-  '';
-
   meta = {
-    description = "Native full-screen Home Assistant wall panel kiosk for Linux (Go + LVGL, ${mode})";
+    description = "Native full-screen Home Assistant wall panel kiosk for Linux (Go + MyGo, ${mode})";
     homepage = "https://github.com/saanuregh/hapanel";
     license = lib.licenses.mit;
     mainProgram = "hapanel";

@@ -16,48 +16,17 @@ permissions:
 
 jobs:
   build-deb:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install build and Linux DRM headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake ninja-build pkg-config \
-            libfreetype6-dev libdrm-dev libinput-dev libudev-dev
-      - name: Install nfpm
-        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
-      - name: Build native .deb package
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
-            VERSION="${GITHUB_REF_NAME#v}"
-          fi
-          make MODE=kiosk ARCH="${{ matrix.arch }}" VERSION="$VERSION" deb
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hapanel-deb-${{ matrix.arch }}
-          path: build/*.deb
+    uses: ./.github/workflows/deb.yml
+    with:
+      version: ${{ inputs.version || github.ref_name }}
 
   release:
     needs: build-deb
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
