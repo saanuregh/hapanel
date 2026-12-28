@@ -215,8 +215,10 @@
               && autoSvc.serviceConfig.MemoryMax == "512M"
               && autoSvc.serviceConfig.CacheDirectory == "hapanel"
               && autoSvc.environment.XDG_CACHE_HOME == "/var/cache/hapanel"
+              && autoSvc.environment.HAPANEL_GPU == "1"
               && !(explicitSvc.serviceConfig ? CacheDirectory)
-              && !(explicitSvc.environment ? XDG_CACHE_HOME);
+              && !(explicitSvc.environment ? XDG_CACHE_HOME)
+              && !(explicitSvc.environment ? HAPANEL_GPU);
             "default haptics auto and audio off keep audio sandboxing closed" =
               explicitCfg.services.hapanel.haptics == "auto"
               && !explicitCfg.services.hapanel.audio.enable
