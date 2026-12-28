@@ -1,7 +1,7 @@
 name: hapanel
-arch: ${ARCH:-amd64}
+arch: ${ARCH}
 platform: linux
-version: ${VERSION:-0.1.0}
+version: ${VERSION}
 section: utils
 priority: optional
 maintainer: saanuregh
@@ -9,7 +9,7 @@ homepage: https://github.com/saanuregh/hapanel
 description: Native full-screen Home Assistant wall panel kiosk for Linux (Go + MyGo)
 license: MIT
 contents:
-  - src: ${BIN:-./build/hapanel-drm}
+  - src: ./build/hapanel-drm
     dst: /usr/local/bin/hapanel
     file_info:
       mode: 0755
